@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Demo Vault</title>
+<meta name="theme-color" content="#020101">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Demo Vault">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Eater&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-route="home">
+<div class="grain" aria-hidden="true"></div>
+
+<header class="top">
+  <a class="brand" href="#/">Demo<b>Vault</b></a>
+  <nav class="tabs" aria-label="Sections">
+    <a href="#/" data-tab="home">Albums</a>
+    <a href="#/notes" data-tab="notes">Notes</a>
+  </nav>
+</header>
+<div class="band band-top" aria-hidden="true">
+  <div class="strip"><div class="strip-text" id="topStrip"></div></div>
+  <i class="thorns down"></i>
+</div>
+
+<main id="view" tabindex="-1"></main>
+
+<footer class="player" id="player" aria-label="Player">
+  <div class="band band-bottom" aria-hidden="true">
+    <i class="thorns up"></i>
+    <div class="strip"><div class="strip-text" id="plStrip"></div></div>
+  </div>
+  <div class="pl-seek">
+    <span id="tCur">0:00</span>
+    <input type="range" id="seek" min="0" max="1" step="0.01" value="0" aria-label="Seek">
+    <span id="tDur">0:00</span>
+  </div>
+  <div class="pl-main">
+    <div class="pl-now">
+      <div class="pl-thumb" id="plThumb"></div>
+      <div class="pl-text">
+        <div class="pl-title" id="plTitle">Nothing playing</div>
+        <div class="pl-sub" id="plSub">Pick a demo album</div>
+      </div>
+    </div>
+    <div class="pl-ctrls">
+      <button class="pl-btn" id="btnPrev" aria-label="Previous track"></button>
+      <button class="pl-play" id="btnPlay" aria-label="Play"></button>
+      <button class="pl-btn" id="btnNext" aria-label="Next track"></button>
+      <button class="pl-btn rep" id="btnRepeat" aria-label="Repeat album" aria-pressed="false"></button>
+    </div>
+    <div class="pl-knobs">
+      <label class="knob" title="Crossfade between songs">
+        <span>Xfade</span>
+        <input type="range" id="xfade" min="0" max="12" step="0.5" aria-label="Crossfade seconds">
+        <output id="xfadeOut">Off</output>
+      </label>
+      <div class="knob">
+        <button class="pl-btn sm" id="btnMute" aria-label="Mute"></button>
+        <input type="range" id="vol" min="0" max="100" step="1" aria-label="Volume">
+        <output id="volOut">85</output>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<!-- Album info -->
+<dialog class="dlg" id="albumDlg">
+  <form method="dialog" id="albumForm">
+    <h2 id="albumDlgTitle">New demo album</h2>
+    <div class="cover-edit">
+      <div class="cover" id="adCover"></div>
+      <div class="cover-btns">
+        <button type="button" class="btn sm ghost" data-act="ad-paste">Paste picture</button>
+        <button type="button" class="btn sm ghost" data-act="ad-pick">Choose file</button>
+        <button type="button" class="btn sm ghost" data-act="ad-clear">Remove</button>
+        <small class="hint">Ctrl+V works too, or drop a picture here.</small>
+      </div>
+    </div>
+    <label class="field"><span>Album name</span><input id="adTitle" maxlength="120" placeholder="Untitled demo" autocomplete="off"></label>
+    <div class="field-row">
+      <label class="field"><span>Artist</span><input id="adArtist" maxlength="120" autocomplete="off"></label>
+      <label class="field"><span>Genre / vibe</span><input id="adGenre" maxlength="80" autocomplete="off"></label>
+    </div>
+    <label class="field"><span>Target release date</span><input id="adRelease" type="date"></label>
+    <label class="field"><span>Notes</span><textarea id="adNotes" rows="4" placeholder="Mix notes, features, who to send it to…"></textarea></label>
+    <menu>
+      <button type="button" class="btn ghost danger spacer" id="adDelete" data-act="ad-delete">Delete album</button>
+      <button type="button" class="btn ghost" data-act="ad-cancel">Cancel</button>
+      <button type="submit" class="btn red">Save</button>
+    </menu>
+  </form>
+</dialog>
+
+<!-- Track -->
+<dialog class="dlg" id="trackDlg">
+  <form method="dialog">
+    <h2>Track</h2>
+    <label class="field"><span>Name</span><input id="tdName" maxlength="160" autocomplete="off"></label>
+    <div class="field">
+      <span>Level for this track</span>
+      <div class="trim-row">
+        <input type="range" id="tdTrim" min="-12" max="6" step="0.5">
+        <output id="tdTrimOut">0 dB</output>
+        <button type="button" class="btn sm ghost" data-act="td-trim-reset">Reset</button>
+      </div>
+    </div>
+    <label class="field"><span>Notes</span><textarea id="tdNotes" rows="3" placeholder="Vocals too low in the 2nd verse…"></textarea></label>
+    <p class="file-info" id="tdInfo"></p>
+    <menu>
+      <button type="button" class="btn ghost danger spacer" data-act="td-delete">Delete track</button>
+      <button type="submit" class="btn red">Done</button>
+    </menu>
+  </form>
+</dialog>
+
+<!-- Notes import -->
+<dialog class="dlg wide" id="importDlg">
+  <form method="dialog">
+    <h2>Import notes</h2>
+    <p class="lead">Pick the file the iPhone shortcut made, a bunch of .txt notes, or an iCloud Notes .zip. All of them come in at once.</p>
+    <div class="imp-drop">
+      <button type="button" class="btn red" data-act="imp-pick">Choose files</button>
+      <span>or drop them here</span>
+    </div>
+    <details class="imp-paste">
+      <summary>Or paste text</summary>
+      <textarea id="impText" rows="5" placeholder="Paste one note, or many notes separated by a line that says === NOTE ==="></textarea>
+      <button type="button" class="btn sm" data-act="imp-text">Read pasted text</button>
+    </details>
+    <details class="howto">
+      <summary>How to get all your iPhone notes out in one go</summary>
+      <ol>
+        <li>Open the <b>Shortcuts</b> app and tap <b>+</b> to make a new shortcut.</li>
+        <li>Add the action <b>Find Notes</b>. Leave it on all notes and turn <b>Limit</b> off.</li>
+        <li>Add <b>Repeat with Each</b>. It uses the notes from step 2.</li>
+        <li>Inside the repeat, add a <b>Text</b> action and fill it in like this:
+<pre>=== NOTE ===
+Title: <i>Repeat Item › Name</i>
+Created: <i>Repeat Item › Creation Date</i>
+---
+<i>Repeat Item › Body</i></pre>
+          To add each one, tap <b>Repeat Item</b> in the bar above the keyboard, then tap the blue <b>Repeat Item</b> bubble and pick <b>Name</b>, <b>Creation Date</b> or <b>Body</b>.</li>
+        <li>Under <b>End Repeat</b>, add <b>Combine Text</b>: set it to <b>Repeat Results</b> and <b>New Lines</b>.</li>
+        <li>Add <b>Save File</b> and turn on <b>Ask Where to Save</b>. Run the shortcut and save the file in Files.</li>
+        <li>Come back here, tap <b>Choose files</b> and pick that file.</li>
+      </ol>
+      <p class="hint">Locked notes are skipped by Shortcuts. Importing the same file twice won't make copies.</p>
+    </details>
+    <div id="impPreview"></div>
+    <menu>
+      <button type="button" class="btn ghost" data-act="imp-cancel">Cancel</button>
+      <button type="button" class="btn red" id="impGo" data-act="imp-go" disabled>Import</button>
+    </menu>
+  </form>
+</dialog>
+
+<input type="file" id="audioPick" multiple accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav,audio/wave" hidden>
+<input type="file" id="imgPick" accept="image/*" hidden>
+<input type="file" id="notePick" multiple accept=".txt,.md,.html,.htm,.zip,text/plain,text/html,application/zip" hidden>
+
+<div class="drop-overlay" id="dropOverlay" hidden><div id="dropText">Drop to add</div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
