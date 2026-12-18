@@ -45,7 +45,39 @@ function toast(msg, ms = 2800) {
 
 function fill(range) {
   const min = +range.min || 0, max = +range.max || 1;
-  range.style.setProperty('--p', (((+range.value - min) / (max - min)) * 100 || 0) + '%');
+  const f = Math.min(1, Math.max(0, (+range.value - min) / (max - min) || 0));
+  range.style.setProperty('--p', f * 100 + '%');
+  if (range.parentElement && range.parentElement.classList.contains('rng')) range.parentElement.style.setProperty('--pf', f.toFixed(4));
+}
+/* Sliders are thorn vines: each range sits in a holder that draws the dim
+   vine, the red vine up to the handle, and a drop that falls off the
+   thorned-diamond handle (the song bar drips while music plays; the others
+   drip once when you move them). */
+function wrapRanges() {
+  $$('input[type=range]').forEach(r => {
+    if (r.parentElement.classList.contains('rng')) return;
+    const w = document.createElement('span');
+    w.className = 'rng' + (r.id === 'seek' ? ' rng-seek' : '');
+    r.replaceWith(w);
+    w.append(r);
+    w.insertAdjacentHTML('afterbegin', '<i class="rng-fill" aria-hidden="true"></i><i class="rng-drip" aria-hidden="true"></i>');
+    if (r.id !== 'seek') r.addEventListener('input', () => {
+      w.classList.toggle('drip-once', false);
+      void w.offsetWidth;
+      w.classList.toggle('drip-once', true);
+    });
+    fill(r);
+  });
+}
+function vineTile(color, seed) {
+  const R = seeded(seed);
+  let t = '';
+  for (let x = 6; x < 86; x += 14 + R() * 8) {
+    const up = R() < 0.5, k = 3 + R() * 3, lean = (R() - 0.3) * 2.5;
+    t += `M${x.toFixed(1)},6Q${(x + 1.5).toFixed(1)},${up ? 4 : 8} ${(x + 3 + lean).toFixed(1)},${(up ? 6 - k : 6 + k).toFixed(1)}L${(x + 5).toFixed(1)},6Z`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="12"><path d="M0,6H90" stroke="${color}" stroke-width="1.6"/><path d="${t}" fill="${color}"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
 /* ================= icons ================= */
@@ -2098,7 +2130,10 @@ async function boot() {
   rootStyle.setProperty('--thorn-line-hi', thornLine('#ff3a44'));
   rootStyle.setProperty('--star', starClip(8, 0.52));
   rootStyle.setProperty('--diamond', diamondImg(false));
+  rootStyle.setProperty('--vine-dim', vineTile('#4a3533', 'vine'));
+  rootStyle.setProperty('--vine-red', vineTile('#ff3a44', 'vine'));
   rootStyle.setProperty('--diamond-hi', diamondImg(true));
+  wrapRanges();
   UI.init();
   Blood.init();
   Media.init();
