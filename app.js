@@ -2167,6 +2167,12 @@ async function boot() {
     return;
   }
   for (const a of S.albums.values()) a.trackIds = (a.trackIds || []).filter(id => S.tracks.has(id));
+  // songs whose album is gone (e.g. saved by a closing dialog just as the album was deleted)
+  const orphans = [...S.tracks.values()].filter(t => !S.albums.has(t.albumId)).map(t => t.id);
+  if (orphans.length) {
+    orphans.forEach(id => S.tracks.delete(id));
+    DB.write(['tracks', 'blobs'], o => orphans.forEach(id => { o('tracks').delete(id); o('blobs').delete(id); })).catch(() => {});
+  }
   try {
     const last = JSON.parse(lsGet('dv.last', 'null'));
     if (last && S.albums.has(last.albumId) && S.tracks.has(last.id)) { Engine.albumId = last.albumId; Engine.cueId = last.id; }
