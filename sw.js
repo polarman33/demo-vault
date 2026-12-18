@@ -1,6 +1,6 @@
 // Demo Vault offline cache. Songs and notes live in IndexedDB, not here.
-const CACHE = 'demo-vault-v12';
-const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
+const CACHE = 'demo-vault-v13';
+const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon-32.png', './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
