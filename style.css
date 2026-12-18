@@ -1039,3 +1039,9 @@ body.is-playing .rng-seek .rng-drip { animation: vdrip 3.4s 1s ease-in infinite;
 @keyframes boot-sl1 { 0% { clip-path: inset(10% 0 55% 0); } 30% { clip-path: inset(70% 0 5% 0); transform: translateX(.08em); } 60% { clip-path: inset(30% 0 40% 0); transform: translateX(-.04em); } }
 @keyframes boot-sl2 { 0% { clip-path: inset(60% 0 8% 0); } 35% { clip-path: inset(5% 0 80% 0); transform: translateX(-.07em); } 70% { clip-path: inset(45% 0 30% 0); } }
 @media (prefers-reduced-motion: reduce) { .boot { display: none; } }
+
+/* replace a song's file */
+.replace-row { display: flex; align-items: center; gap: 14px; margin: 2px 0 4px; }
+.replace-row .btn { flex: none; }
+.replace-row .hint { margin: 0; font-size: 12.5px; }
+@media (max-width: 760px) { .replace-row { flex-direction: column; align-items: flex-start; gap: 6px; } }

@@ -139,6 +139,10 @@
       </div>
     </div>
     <label class="field"><span>Notes</span><textarea id="tdNotes" rows="3" placeholder="Vocals too low in the 2nd verse…"></textarea></label>
+    <div class="replace-row">
+      <button type="button" class="btn sm" data-act="td-replace">Replace file</button>
+      <span class="hint">Swap in a new version of this song. The old file is deleted from the app; the name, spot, people, level and notes stay.</span>
+    </div>
     <p class="file-info" id="tdInfo"></p>
     <menu>
       <button type="button" class="btn ghost danger spacer" data-act="td-delete">Delete track</button>
@@ -201,6 +205,7 @@ Created: <i>Repeat Item › Creation Date</i>
   </form>
 </dialog>
 
+<input type="file" id="replacePick" accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav,audio/wave" hidden>
 <input type="file" id="audioPick" multiple accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav,audio/wave" hidden>
 <input type="file" id="imgPick" accept="image/*" hidden>
 <input type="file" id="backupPick" hidden>

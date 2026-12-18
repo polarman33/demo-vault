@@ -400,6 +400,48 @@ async function addTrack(a, t, blob) {
   S.tracks.set(t.id, t);
 }
 async function saveTrack(t) { await DB.write(['tracks'], o => o('tracks').put(t)); }
+/* New version of a song: same track id (so its place in the album, name,
+   people, level and notes stay), new audio. Writing the new file under the
+   same key replaces the old one, so the old version is gone from the app. */
+async function replaceTrackFile(id, f) {
+  const t = S.tracks.get(id);
+  if (!t) return false;
+  if (!isAudioFile(f)) { toast('Only MP3 or WAV files can be used'); return false; }
+  requestPersist();
+  toast(`Saving ${f.name}\u2026`, 60000);
+  const isWav = /\.wave?$/i.test(f.name) || /wav/i.test(f.type);
+  const type = f.type || (isWav ? 'audio/wav' : 'audio/mpeg');
+  let duration = null;
+  try { duration = isWav ? await wavDuration(f) : null; } catch { /* ignore */ }
+  if (!duration) duration = await probeDuration(f);
+  const wasCur = Engine.displayId() === id, wasPlaying = wasCur && Engine.playing;
+  const pos = wasCur && Engine.cur ? Engine.pos() : 0;
+  const oldSize = t.size || 0;
+  const next = { ...t, file: f.name, type, size: f.size, duration, replaced: Date.now(), versions: (t.versions || 1) + 1 };
+  const write = blob => DB.write(['tracks', 'blobs'], o => { o('tracks').put(next); o('blobs').put(blob, id); });
+  try {
+    try { await write(f); } catch (e) {
+      if (e && e.name === 'QuotaExceededError') throw e;
+      await write(new Blob([await f.arrayBuffer()], { type })); // some phones won't store a picked File directly
+    }
+  } catch (e) {
+    console.error(e);
+    toast(e && e.name === 'QuotaExceededError' ? 'Not enough space on this device for the new version. The old one is still here.' : `Couldn't save ${f.name}. The old version is still here.`, 6000);
+    return false;
+  }
+  Object.assign(t, next);
+  Engine.onTrackRemoved(id); // drops the old audio from memory and stops it if it was playing
+  if (wasPlaying) Engine.play(t.albumId, id, Math.min(pos, Math.max(0, (duration || 0) - 1)), true);
+  else if (wasCur) { Engine.albumId = t.albumId; Engine.cueId = id; remember(); }
+  if (!duration) Measure.add(id);
+  Media.dirty = true;
+  if (view.name === 'album') renderAlbum();
+  UI.sync();
+  refreshStorage();
+  const diff = f.size - oldSize;
+  toast(`Replaced with ${f.name}` + (diff ? ` \u00b7 ${diff < 0 ? fmtBytes(-diff) + ' smaller' : fmtBytes(diff) + ' bigger'}` : ''), 4000);
+  return true;
+}
 async function deleteTrack(id) {
   const t = S.tracks.get(id);
   if (!t) return;
@@ -1862,8 +1904,9 @@ const TrackDlg = {
     $('#tdInfo').innerHTML = [
       esc(t.file), esc((t.type || '').replace('audio/', '').toUpperCase()), fmtBytes(t.size), fmtTime(t.duration),
       'Added ' + esc(fmtDate(t.added)),
+      t.replaced ? `Version ${t.versions || 2}, replaced ${esc(fmtDate(t.replaced))}` : '',
     ].filter(Boolean).join(' \u00b7 ');
-    $('#trackDlg').showModal();
+    if (!$('#trackDlg').open) $('#trackDlg').showModal();
   },
   album() { const t = S.tracks.get(this.id); return t && S.albums.get(t.albumId); },
   chips() {
@@ -1967,6 +2010,16 @@ async function act(name, el) {
     case 'ad-delete': AlbumDlg.remove(); break;
     case 'td-trim-reset': $('#tdTrim').value = 0; TrackDlg.trimLabel(); Engine.setTrim(TrackDlg.id, 0); break;
     case 'td-delete': TrackDlg.remove(); break;
+    case 'td-replace': {
+      const t = S.tracks.get(TrackDlg.id);
+      if (!t) break;
+      const [f] = await pickFiles($('#replacePick'));
+      if (!f) break;
+      if (!confirm(`Replace "${t.name}" with ${f.name}?\n\nThe old version (${t.file || 'current file'}) is deleted from the app. This can't be undone.`)) break;
+      await TrackDlg.save();
+      if (await replaceTrackFile(t.id, f)) TrackDlg.open(t.id, true);
+      break;
+    }
     case 'td-person': {
       const a = TrackDlg.album(), p = a && a.people[+el.dataset.i];
       if (p) { TrackDlg.sel.has(p) ? TrackDlg.sel.delete(p) : TrackDlg.sel.add(p); TrackDlg.chips(); }
