@@ -1227,14 +1227,143 @@ const Notes = {
     const list = this.sorted().filter(hasContent);
     if (!list.length) { toast('No notes to export'); return; }
     const txt = list.map(n => `=== NOTE ===\n${String(n.title || '').trim() ? 'Title: ' + n.title.trim().replace(/\n/g, ' ') + '\n' : ''}Created: ${new Date(n.created).toISOString()}\nModified: ${new Date(n.updated).toISOString()}\n---\n${n.text.trim()}\n`).join('\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain;charset=utf-8' }));
-    a.download = `demo-vault-notes-${new Date().toISOString().slice(0, 10)}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    downloadFile(new Blob([txt], { type: 'text/plain;charset=utf-8' }), `demo-vault-notes-${new Date().toISOString().slice(0, 10)}.txt`);
   },
 };
+
+function downloadFile(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+}
+
+/* ================= backup file: move albums + notes between devices =================
+   One .demovault file: "DVAULT01", 4-byte JSON length, the JSON (albums, tracks,
+   notes), then the raw cover/song bytes. Loading reads one song at a time, so
+   big WAV albums don't have to fit in memory at once. */
+const Backup = {
+  MAGIC: 'DVAULT01',
+  async build(albumIds, withNotes) {
+    const parts = [];
+    let off = 0;
+    const add = blob => { const ref = { off, len: blob.size, type: blob.type || '' }; parts.push(blob); off += blob.size; return ref; };
+    const albums = [];
+    for (const id of albumIds) {
+      const a = S.albums.get(id);
+      if (!a) continue;
+      const { cover, ...meta } = a;
+      const out = { ...meta, coverRef: cover ? add(cover) : null, tracks: [] };
+      for (const tid of a.trackIds) {
+        const t = S.tracks.get(tid);
+        const blob = await DB.get('blobs', tid);
+        if (t && blob) out.tracks.push({ ...t, ref: add(blob) });
+      }
+      albums.push(out);
+    }
+    const notes = withNotes ? [...S.notes.values()].filter(hasContent) : [];
+    const json = new TextEncoder().encode(JSON.stringify({ app: 'demo-vault', version: 1, exported: Date.now(), albums, notes }));
+    const head = new Uint8Array(12);
+    head.set(new TextEncoder().encode(this.MAGIC));
+    new DataView(head.buffer).setUint32(8, json.length, true);
+    return new Blob([head, json, ...parts], { type: 'application/octet-stream' });
+  },
+  async save(albumIds, withNotes, name) {
+    if (!albumIds.length && !(withNotes && S.notes.size)) { toast('Nothing to back up yet'); return; }
+    toast('Packing your backup\u2026', 60000);
+    let blob;
+    try { blob = await this.build(albumIds, withNotes); } catch (e) { console.error(e); toast("Couldn't make the backup"); return; }
+    const file = new File([blob], name, { type: 'application/octet-stream' });
+    toast(`Backup ready: ${fmtBytes(file.size)}`, 4000);
+    const phone = matchMedia('(pointer: coarse)').matches;
+    if (phone && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    downloadFile(file, name);
+  },
+  async isBackup(file) {
+    if (/\.demovault$/i.test(file.name)) return true;
+    try { return new TextDecoder().decode(await file.slice(0, 8).arrayBuffer()) === this.MAGIC; } catch { return false; }
+  },
+  async load(file) {
+    let data;
+    try {
+      const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+      if (new TextDecoder().decode(head.subarray(0, 8)) !== this.MAGIC) throw new Error('not a backup');
+      const len = new DataView(head.buffer).getUint32(8, true);
+      data = JSON.parse(new TextDecoder().decode(await file.slice(12, 12 + len).arrayBuffer()));
+      data.base = 12 + len;
+    } catch { toast("That isn't a Demo Vault backup file"); return; }
+    requestPersist();
+    const part = async ref => {
+      const start = data.base + ref.off;
+      return new Blob([await file.slice(start, start + ref.len).arrayBuffer()], { type: ref.type || '' });
+    };
+    let newAlbums = 0, newTracks = 0, newNotes = 0;
+    const total = (data.albums || []).reduce((n, a) => n + a.tracks.length, 0);
+    let done = 0;
+    try {
+      for (const inc of data.albums || []) {
+        const { tracks, coverRef, ...meta } = inc;
+        let a = S.albums.get(inc.id);
+        const wasNew = !a;
+        if (!a) {
+          a = { ...meta, cover: coverRef ? await part(coverRef) : null, trackIds: [] };
+          await DB.write(['albums'], o => o('albums').put(a));
+          S.albums.set(a.id, a);
+          newAlbums++;
+        }
+        for (const t of tracks) {
+          done++;
+          if (S.tracks.has(t.id)) continue;
+          toast(`Loading ${done} of ${total}: ${t.name}`, 60000);
+          const { ref, ...tm } = t;
+          tm.albumId = a.id;
+          await addTrack(a, tm, await part(ref));
+          newTracks++;
+        }
+        if (wasNew) { // keep the original's timestamp so later loads compare fairly
+          a.updated = meta.updated || a.updated;
+          await DB.write(['albums'], o => o('albums').put(a));
+        }
+        // the newer copy decides the info and the song order
+        else if ((inc.updated || 0) > (a.updated || 0)) {
+          const order = inc.trackIds.filter(id => S.tracks.has(id));
+          const rest = a.trackIds.filter(id => !order.includes(id));
+          const next = { ...a, ...meta, trackIds: [...order, ...rest], cover: coverRef ? await part(coverRef) : a.cover };
+          await DB.write(['albums'], o => o('albums').put(next));
+          Object.assign(a, next);
+        }
+        if (view.name === 'album' && view.id === a.id) renderAlbum();
+      }
+      const keys = new Set([...S.notes.values()].map(noteKey));
+      const save = [];
+      for (const n of data.notes || []) {
+        const mine = S.notes.get(n.id);
+        if (mine) { if ((n.updated || 0) > (mine.updated || 0)) { Object.assign(mine, n); save.push(mine); } continue; }
+        if (keys.has(noteKey(n))) continue;
+        S.notes.set(n.id, n); keys.add(noteKey(n)); save.push(n); newNotes++;
+      }
+      if (save.length) await DB.write(['notes'], o => save.forEach(n => o('notes').put(n)));
+    } catch (e) {
+      console.error(e);
+      toast(e && e.name === 'QuotaExceededError' ? 'This device ran out of space while loading the backup' : "Couldn't finish loading the backup", 6000);
+      render();
+      return;
+    }
+    Media.dirty = true;
+    render();
+    refreshStorage();
+    const bits = [];
+    if (newAlbums) bits.push(`${newAlbums} album${newAlbums === 1 ? '' : 's'}`);
+    if (newTracks) bits.push(`${newTracks} song${newTracks === 1 ? '' : 's'}`);
+    if (newNotes) bits.push(`${newNotes} note${newNotes === 1 ? '' : 's'}`);
+    toast(bits.length ? 'Added ' + bits.join(', ') : 'Everything in that backup was already here', 5000);
+  },
+};
+const safeName = t => (t || 'album').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 60) || 'album';
 
 /* ================= views ================= */
 function route() {
@@ -1285,6 +1414,14 @@ function renderHome() {
       <p>Make a demo album, then drop your MP3 or WAV files in. Everything stays on this device.</p>
       <button class="btn red" data-act="new-album">${I.plus} New demo album</button>
     </div>`}
+    <div class="move">
+      <div class="kicker">Move to another device</div>
+      <p class="hint">Save one file with every album, song and note, put it on your other device (Files, iCloud Drive, Google Drive, USB), then open it with Load backup there. Nothing gets deleted; only what's missing gets added.</p>
+      <div class="move-btns">
+        <button class="btn ghost" data-act="backup-save">${I.download} Save backup</button>
+        <button class="btn ghost" data-act="backup-load">${I.upload} Load backup</button>
+      </div>
+    </div>
     <p class="storage" id="storage"></p>
   </section>`;
   refreshStorage();
@@ -1333,6 +1470,7 @@ function renderAlbum() {
           <button class="btn" data-act="add-tracks">${I.plus} Add tracks</button>
           <button class="btn ghost" data-act="paste-cover">${I.paste} Paste cover</button>
           <button class="btn ghost" data-act="edit-album">${I.edit} Edit info</button>
+          <button class="btn ghost" data-act="backup-album">${I.download} Export album</button>
         </div>
       </div>
     </div>
@@ -1643,6 +1781,9 @@ async function act(name, el) {
     case 'pin-note': Notes.togglePin(); break;
     case 'delete-note': Notes.remove(); break;
     case 'export-notes': Notes.export(); break;
+    case 'backup-save': Backup.save([...S.albums.keys()], true, `demo-vault-backup-${new Date().toISOString().slice(0, 10)}.demovault`); break;
+    case 'backup-album': { const a = S.albums.get(view.id); if (a) Backup.save([a.id], false, `${safeName(albumTitle(a))}.demovault`); break; }
+    case 'backup-load': { const [f] = await pickFiles($('#backupPick')); if (f) Backup.load(f); break; }
     case 'import-notes': Importer.open(); break;
     case 'imp-pick': { const files = await pickFiles($('#notePick')); if (files.length) Importer.addFiles(files); break; }
     case 'imp-text': {
@@ -1716,6 +1857,8 @@ function bindGlobal() {
     depth = 0;
     overlay.hidden = true;
     const files = [...e.dataTransfer.files];
+    const bk = files.find(f => /\.demovault$/i.test(f.name));
+    if (bk) { Backup.load(bk); return; }
     const audio = files.filter(isAudioFile), img = files.find(isImageFile);
     const dlg = $$('dialog').find(d => d.open);
     if (dlg?.id === 'albumDlg') { if (img) AlbumDlg.setCover(img); return; }

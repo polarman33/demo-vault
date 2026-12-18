@@ -752,3 +752,9 @@ main { scroll-padding-top: 30px; }
 }
 .nocover.name.mini { padding: 0; }
 .nocover.name.mini span { font-size: 40cqw; }
+
+/* move to another device */
+.move { margin-top: 46px; padding-top: 26px; position: relative; max-width: 640px; }
+.move::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 14px; border-top: 1px solid #5a0d13; background: var(--thorns-small) repeat-x 0 -1px / 300px 14.5px; opacity: .85; }
+.move .hint { margin: 10px 0 12px; }
+.move-btns { display: flex; flex-wrap: wrap; gap: 8px 22px; }
