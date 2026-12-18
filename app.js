@@ -71,6 +71,7 @@ const I = {
   trash: sv(`<path ${ST} d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/>`),
   pin: sv('<path d="M15 3l6 6-3 1-3.5 3.5L14 18l-2 2-4-4-4.5 4.5L3 20l4.5-4.5-4-4 2-2 4.5-.5L13.5 6z" fill="currentColor"/>'),
   pinOff: sv(`<path ${ST} d="M15 3l6 6-3 1-3.5 3.5L14 18l-2 2-4-4-4.5 4.5M3.5 11.5l2-2 4.5-.5L13.5 6z"/>`),
+  sliders: sv(`<path ${ST} d="M4 7h9M17 7h3M4 17h3M11 17h9"/><path ${ST} d="M15 4.5v5M9 14.5v5"/>`),
   wave: sv(`<path ${ST} d="M3 12h2M7 8v8M11 4v16M15 7v10M19 10v4M21 12h0"/>`),
 };
 
@@ -248,6 +249,16 @@ function setStrip(el, text, minLen = 2400) {
 }
 
 const albumTitle = a => (a && a.title.trim()) || 'Untitled demo';
+const trackPeople = t => {
+  const a = t && S.albums.get(t.albumId);
+  const order = a && a.people ? a.people : [];
+  return (t && t.people ? [...t.people] : []).sort((x, y) => order.indexOf(x) - order.indexOf(y));
+};
+const addName = (list, name) => {
+  name = String(name || '').replace(/\s+/g, ' ').trim();
+  if (name && !list.some(p => p.toLowerCase() === name.toLowerCase())) list.push(name);
+  return list;
+};
 const albumTotal = a => a.trackIds.reduce((s, id) => s + (S.tracks.get(id)?.duration || 0), 0);
 
 async function saveAlbum(a) {
@@ -735,7 +746,7 @@ const Media = {
       try {
         const art = coverURL(a);
         navigator.mediaSession.metadata = t ? new MediaMetadata({
-          title: t.name, artist: a?.artist || 'Demo', album: albumTitle(a),
+          title: t.name, artist: trackPeople(t).join(', ') || a?.artist || 'Demo', album: albumTitle(a),
           artwork: art ? [{ src: art, sizes: '1000x1000', type: a.cover.type || 'image/jpeg' }] : [],
         }) : null;
       } catch { /* ignore */ }
@@ -810,7 +821,8 @@ const UI = {
   sync() {
     const id = Engine.displayId(), t = id && S.tracks.get(id), a = t && S.albums.get(t.albumId);
     $('#plTitle').textContent = t ? t.name : 'Nothing playing';
-    $('#plSub').textContent = a ? albumTitle(a) + (a.artist ? ' \u00b7 ' + a.artist : '') : 'Pick a demo album';
+    const who = t ? trackPeople(t) : [];
+    $('#plSub').textContent = a ? albumTitle(a) + (who.length ? ' \u00b7 ' + who.join(', ') : a.artist ? ' \u00b7 ' + a.artist : '') : 'Pick a demo album';
     const thumb = a ? coverHTML(a, '', true) : '';
     if (this.lastThumb !== thumb) { $('#plThumb').innerHTML = thumb; this.lastThumb = thumb; }
     const btn = $('#btnPlay');
@@ -1428,11 +1440,12 @@ function renderHome() {
 }
 
 function trackRow(t, i) {
-  const note = (t.notes || '').split('\n').find(l => l.trim()) || '';
+  const ppl = trackPeople(t);
+  const note = ppl.length ? '' : ((t.notes || '').split('\n').find(l => l.trim()) || '');
   return `<li class="trk" data-id="${t.id}">
     <button class="handle" data-idx="${i}" aria-label="Move ${esc(t.name)} (drag, or use arrow keys)">${I.grip}</button>
     <span class="num"><span class="n">${i + 1}</span><span class="eq"><i></i><i></i><i></i></span></span>
-    <button class="trk-main" data-act="play-track" data-id="${t.id}"><span class="trk-name">${esc(t.name)}</span>${note ? `<span class="trk-note">${esc(note)}</span>` : ''}</button>
+    <button class="trk-main" data-act="play-track" data-id="${t.id}"><span class="trk-name">${esc(t.name)}</span>${ppl.length ? `<span class="trk-people">${esc(ppl.join(', '))}</span>` : note ? `<span class="trk-note">${esc(note)}</span>` : ''}</button>
     ${t.trimDb ? `<span class="trim">${t.trimDb > 0 ? '+' : ''}${t.trimDb} dB</span>` : '<span></span>'}
     <span class="dur">${fmtTime(t.duration)}</span>
     <button class="icon-btn" data-act="edit-track" data-id="${t.id}" aria-label="Edit ${esc(t.name)}">${I.more}</button>
@@ -1463,8 +1476,9 @@ function renderAlbum() {
         <div class="kicker">Demo album</div>
         <h1>${esc(albumTitle(a))}</h1>
         ${a.artist ? `<div class="artist">${esc(a.artist)}</div>` : ''}
+        ${a.people && a.people.length ? `<div class="people">${a.people.map(p => `<span>${esc(p)}</span>`).join('')}</div>` : ''}
         <div class="facts">${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div>
-        ${a.notes ? `<p class="album-notes">${esc(a.notes)}</p>` : ''}
+        ${a.notes ? `<p class="album-notes" data-act="toggle-notes">${esc(a.notes)}</p>` : ''}
         <div class="hero-actions">
           ${n ? `<button class="btn red" data-act="play-album" data-id="${a.id}">${I.play} Play</button>` : ''}
           <button class="btn" data-act="add-tracks">${I.plus} Add tracks</button>
@@ -1473,6 +1487,11 @@ function renderAlbum() {
           <button class="btn ghost" data-act="backup-album">${I.download} Export album</button>
         </div>
       </div>
+    </div>
+    <div class="m-actions">
+      <button class="icon-btn" data-act="add-tracks" aria-label="Add songs">${I.plus}</button>
+      <button class="icon-btn" data-act="album-menu" aria-label="More">${I.more}</button>
+      ${n ? `<button class="diamond-play" data-act="play-album" data-id="${a.id}" aria-label="Play album">${I.play}</button>` : ''}
     </div>
     ${n ? `<ol class="tracks" id="tracks">${tracks.map(trackRow).join('')}</ol>
       <p class="hint list-foot">Drag ${'\u2261'} to change the order. Drop more MP3 / WAV files anywhere on this page to add them.</p>`
@@ -1631,9 +1650,22 @@ const AlbumDlg = {
     $('#adRelease').value = a ? a.release : '';
     $('#adNotes').value = a ? a.notes : '';
     $('#adDelete').hidden = !a;
+    this.people = a && a.people ? [...a.people] : [];
+    $('#adPersonIn').value = '';
+    this.chips();
     this.preview();
     $('#albumDlg').showModal();
     if (!a) $('#adTitle').focus();
+  },
+  chips() {
+    $('#adPeople').innerHTML = this.people.map((p, i) => `<span class="chip">${esc(p)}<button type="button" data-act="ad-person-x" data-i="${i}" aria-label="Remove ${esc(p)}">\u00d7</button></span>`).join('')
+      || '<span class="hint">Add the people who make this album. Then pick who is on each song.</span>';
+  },
+  addPerson() {
+    const el = $('#adPersonIn');
+    el.value.split(',').forEach(n => addName(this.people, n));
+    el.value = '';
+    this.chips();
   },
   preview() {
     if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }
@@ -1652,13 +1684,22 @@ const AlbumDlg = {
       title: $('#adTitle').value.trim(), artist: $('#adArtist').value.trim(), genre: $('#adGenre').value.trim(),
       release: $('#adRelease').value, notes: $('#adNotes').value.trim(),
     };
+    this.addPerson();
+    f.people = [...this.people];
     if (f.artist) lsSet('dv.artist', f.artist);
     try {
       if (this.id) {
         const a = S.albums.get(this.id);
+        const gone = (a.people || []).filter(p => !f.people.includes(p));
         Object.assign(a, f);
         if (this.cover !== undefined) a.cover = this.cover;
         await saveAlbum(a);
+        if (gone.length) { // take removed people off their songs too
+          for (const tid of a.trackIds) {
+            const t = S.tracks.get(tid);
+            if (t && t.people && t.people.some(p => gone.includes(p))) { t.people = t.people.filter(p => !gone.includes(p)); await saveTrack(t); }
+          }
+        }
         $('#albumDlg').close();
         render();
       } else {
@@ -1691,11 +1732,34 @@ const TrackDlg = {
     $('#tdNotes').value = t.notes || '';
     $('#tdTrim').value = t.trimDb || 0;
     this.trimLabel();
+    this.sel = new Set(t.people || []);
+    $('#tdPersonIn').value = '';
+    this.chips();
     $('#tdInfo').innerHTML = [
       esc(t.file), esc((t.type || '').replace('audio/', '').toUpperCase()), fmtBytes(t.size), fmtTime(t.duration),
       'Added ' + esc(fmtDate(t.added)),
     ].filter(Boolean).join(' \u00b7 ');
     $('#trackDlg').showModal();
+  },
+  album() { const t = S.tracks.get(this.id); return t && S.albums.get(t.albumId); },
+  chips() {
+    const a = this.album(), all = a && a.people ? a.people : [];
+    $('#tdPeople').innerHTML = all.map((p, i) => `<button type="button" class="chip pick" data-act="td-person" data-i="${i}" aria-pressed="${this.sel.has(p)}">${esc(p)}</button>`).join('')
+      || '<span class="hint">No people on this album yet. Type a name below to add one.</span>';
+  },
+  async addPerson() {
+    const el = $('#tdPersonIn'), a = this.album();
+    const names = el.value.split(',').map(x => x.trim()).filter(Boolean);
+    el.value = '';
+    if (!a || !names.length) return;
+    a.people = a.people || [];
+    for (const nm of names) {
+      addName(a.people, nm);
+      const real = a.people.find(p => p.toLowerCase() === nm.toLowerCase());
+      this.sel.add(real);
+    }
+    await saveAlbum(a);
+    this.chips();
   },
   trimLabel() {
     const v = +$('#tdTrim').value;
@@ -1708,6 +1772,8 @@ const TrackDlg = {
     t.name = $('#tdName').value.trim() || t.name;
     t.notes = $('#tdNotes').value.trim();
     t.trimDb = +$('#tdTrim').value;
+    const a = this.album();
+    t.people = (a && a.people ? a.people : []).filter(p => this.sel.has(p));
     await saveTrack(t).catch(() => toast("Couldn't save the track"));
     Media.dirty = true;
     if (view.name === 'album') renderAlbum();
@@ -1777,6 +1843,26 @@ async function act(name, el) {
     case 'ad-delete': AlbumDlg.remove(); break;
     case 'td-trim-reset': $('#tdTrim').value = 0; TrackDlg.trimLabel(); Engine.setTrim(TrackDlg.id, 0); break;
     case 'td-delete': TrackDlg.remove(); break;
+    case 'td-person': {
+      const a = TrackDlg.album(), p = a && a.people[+el.dataset.i];
+      if (p) { TrackDlg.sel.has(p) ? TrackDlg.sel.delete(p) : TrackDlg.sel.add(p); TrackDlg.chips(); }
+      break;
+    }
+    case 'td-everyone': {
+      const a = TrackDlg.album(), all = a && a.people ? a.people : [];
+      TrackDlg.sel = all.every(p => TrackDlg.sel.has(p)) ? new Set() : new Set(all);
+      TrackDlg.chips();
+      break;
+    }
+    case 'ad-person-x': AlbumDlg.people.splice(+el.dataset.i, 1); AlbumDlg.chips(); break;
+    case 'album-menu': {
+      const a = S.albums.get(view.id);
+      $('#menuTitle').textContent = albumTitle(a);
+      $('#menuDlg').showModal();
+      break;
+    }
+    case 'menu-close': $('#menuDlg').close(); break;
+    case 'toggle-notes': el.classList.toggle('open'); break;
     case 'new-note': Notes.create(); break;
     case 'pin-note': Notes.togglePin(); break;
     case 'delete-note': Notes.remove(); break;
@@ -1803,6 +1889,7 @@ function bindGlobal() {
     const el = e.target.closest('[data-act]');
     if (!el) return;
     e.preventDefault();
+    if (el.closest('#menuDlg') && el.dataset.act !== 'menu-close') $('#menuDlg').close();
     act(el.dataset.act, el);
   });
   document.addEventListener('keydown', e => {
@@ -1817,6 +1904,15 @@ function bindGlobal() {
   });
 
   $('#albumForm').addEventListener('submit', e => { e.preventDefault(); AlbumDlg.save(); });
+  $('#adPersonIn').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); AlbumDlg.addPerson(); } });
+  $('#tdPersonIn').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); TrackDlg.addPerson(); } });
+  $('#tdPersonIn').addEventListener('blur', () => TrackDlg.addPerson());
+  $('#menuDlg').addEventListener('click', e => { if (e.target === $('#menuDlg')) $('#menuDlg').close(); });
+  $('#btnKnobs').innerHTML = I.sliders;
+  $('#btnKnobs').addEventListener('click', () => {
+    const on = document.body.classList.toggle('knobs-open');
+    $('#btnKnobs').setAttribute('aria-expanded', String(on));
+  });
   $('#trackDlg').addEventListener('close', () => TrackDlg.save());
   $('#tdTrim').addEventListener('input', () => { TrackDlg.trimLabel(); Engine.setTrim(TrackDlg.id, +$('#tdTrim').value); });
   $('#trackDlg form').addEventListener('submit', e => { e.preventDefault(); $('#trackDlg').close(); });

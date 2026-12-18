@@ -58,6 +58,7 @@
       <button class="pl-play" id="btnPlay" aria-label="Play"></button>
       <button class="pl-btn" id="btnNext" aria-label="Next track"></button>
       <button class="pl-btn rep" id="btnRepeat" aria-label="Repeat album" aria-pressed="false"></button>
+      <button class="pl-btn knobs-toggle" id="btnKnobs" aria-label="Crossfade and volume" aria-expanded="false"></button>
     </div>
     <div class="pl-knobs">
       <label class="knob" title="Crossfade between songs">
@@ -92,6 +93,11 @@
       <label class="field"><span>Artist</span><input id="adArtist" maxlength="120" autocomplete="off"></label>
       <label class="field"><span>Genre / vibe</span><input id="adGenre" maxlength="80" autocomplete="off"></label>
     </div>
+    <div class="field">
+      <span>People on this album</span>
+      <div class="chips" id="adPeople"></div>
+      <input id="adPersonIn" maxlength="60" placeholder="Type a name, then press Enter" autocomplete="off">
+    </div>
     <label class="field"><span>Target release date</span><input id="adRelease" type="date"></label>
     <label class="field"><span>Notes</span><textarea id="adNotes" rows="4" placeholder="Mix notes, features, who to send it to…"></textarea></label>
     <menu>
@@ -108,6 +114,14 @@
     <h2>Track</h2>
     <label class="field"><span>Name</span><input id="tdName" maxlength="160" autocomplete="off"></label>
     <div class="field">
+      <span>Who's on this song</span>
+      <div class="chips pick" id="tdPeople"></div>
+      <div class="chip-add">
+        <input id="tdPersonIn" maxlength="60" placeholder="Add someone else" autocomplete="off">
+        <button type="button" class="btn sm ghost" data-act="td-everyone">Everyone</button>
+      </div>
+    </div>
+    <div class="field">
       <span>Level for this track</span>
       <div class="trim-row">
         <input type="range" id="tdTrim" min="-12" max="6" step="0.5">
@@ -121,6 +135,19 @@
       <button type="button" class="btn ghost danger spacer" data-act="td-delete">Delete track</button>
       <button type="submit" class="btn red">Done</button>
     </menu>
+  </form>
+</dialog>
+
+<!-- Album actions (phone) -->
+<dialog class="dlg sheet" id="menuDlg">
+  <form method="dialog">
+    <div class="sheet-title" id="menuTitle"></div>
+    <button type="button" class="sheet-item" data-act="add-tracks">Add songs</button>
+    <button type="button" class="sheet-item" data-act="edit-album">Edit info and people</button>
+    <button type="button" class="sheet-item" data-act="paste-cover">Paste cover</button>
+    <button type="button" class="sheet-item" data-act="pick-cover">Choose cover picture</button>
+    <button type="button" class="sheet-item" data-act="backup-album">Export album</button>
+    <button type="button" class="sheet-item muted" data-act="menu-close">Cancel</button>
   </form>
 </dialog>
 
