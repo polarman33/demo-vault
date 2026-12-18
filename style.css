@@ -835,3 +835,39 @@ dialog.sheet { width: min(440px, 100vw); }
   body.knobs-open:not([data-route=notes]) .pl-knobs, body.knobs-open .pl-knobs { display: flex; }
   .pl-ctrls { gap: 2px; }
 }
+
+/* ================= living blood ================= */
+.drips { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.drop {
+  position: absolute; width: var(--s); height: calc(var(--s) * 1.25); margin-left: calc(var(--s) / -2);
+  background: radial-gradient(circle at 38% 68%, #ff6a70 0 14%, #c4111b 42%, #5e050b 100%);
+  border-radius: 50% 50% 50% 50% / 38% 38% 62% 62%;
+  transform-origin: 50% 0; transform: scale(0); opacity: 0;
+  animation: drip var(--dur) var(--del) infinite;
+  will-change: transform, opacity;
+}
+@keyframes drip {
+  0%   { transform: translateY(0) scale(.15, .1); opacity: 0; animation-timing-function: ease-out; }
+  6%   { opacity: 1; }
+  48%  { transform: translateY(0) scale(.85, .85); opacity: 1; animation-timing-function: ease-in-out; }
+  62%  { transform: translateY(.5px) scale(1, 1.45); animation-timing-function: ease-in; }
+  67%  { transform: translateY(5px) scale(.85, 1.6); opacity: 1; animation-timing-function: cubic-bezier(.5, 0, 1, 1); }
+  80%  { transform: translateY(58px) scale(.7, 1.9); opacity: 0; }
+  100% { transform: translateY(58px) scale(.7, 1.9); opacity: 0; }
+}
+/* a drop gathers under the play diamond while music plays */
+.pl-play { position: relative; overflow: visible; }
+.pdrip {
+  position: absolute; left: 50%; top: 93%; width: 4px; height: 5px; margin-left: -2px; pointer-events: none;
+  background: radial-gradient(circle at 38% 68%, #ff6a70 0 14%, #c4111b 42%, #5e050b 100%);
+  border-radius: 50% 50% 50% 50% / 38% 38% 62% 62%;
+  transform-origin: 50% 0; transform: scale(0); opacity: 0;
+}
+body.is-playing .pdrip { animation: drip 9s 2s infinite; }
+/* the player's thorns glow with the music */
+.band-bottom .beat-glow {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 46px; opacity: 0; pointer-events: none; z-index: -1;
+  background: radial-gradient(ellipse 60% 100% at 50% 100%, rgba(255,40,50,.42), rgba(200,16,28,.14) 55%, transparent 75%);
+  will-change: opacity;
+}
+@media (prefers-reduced-motion: reduce) { .drop, .pdrip, .beat-glow { display: none; } }

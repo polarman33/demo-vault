@@ -168,7 +168,7 @@ function seeded(str) {
 function thornTile(up, seed = 'demo-vault') {
   const R = seeded(seed), W = 480, H = 22, base = 3, f = n => n.toFixed(1);
   let e = '', x = W - 5;
-  const drips = [];
+  const drips = [], tips = [];
   e += `L${W},${base}L${f(x)},${base}`;
   while (x > 12) {
     const w = 4 + R() * 4;
@@ -178,6 +178,7 @@ function thornTile(up, seed = 'demo-vault') {
     const b1 = x, b2 = x - w, tip = x - w * 0.5 + lean;
     e += `L${f(b1)},${base}Q${f(b1 - w * 0.1)},${f(base + k * 0.65)} ${f(tip)},${f(base + k)}Q${f(b2 + w * 0.15)},${f(base + k * 0.2)} ${f(b2)},${base}`;
     if (long && drips.length < 2 && R() < 0.5) drips.push([tip, base + k]);
+    else if (k > 8) tips.push([tip, base + k]);
     x = b2 - (1.5 + R() * 9);
   }
   e += `L0,${base}`;
@@ -187,10 +188,68 @@ function thornTile(up, seed = 'demo-vault') {
     const h = 3 + R() * 3;
     g += `<path fill="#d0141e" d="M${f(dx - 0.9)},${f(dy - 1)}C${f(dx - 1)},${f(dy + h * 0.6)} ${f(dx - 1.6)},${f(dy + h)} ${f(dx)},${f(dy + h + 1.3)}C${f(dx + 1.6)},${f(dy + h)} ${f(dx + 1)},${f(dy + h * 0.6)} ${f(dx + 0.9)},${f(dy - 1)}Z"/>`;
   });
+  thornTile.tips[seed + (up ? ':up' : '')] = tips;
   if (up) g = `<g transform="translate(0,${H}) scale(1,-1)">${g}</g>`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
+thornTile.tips = {};
+
+/* ---------- living blood ----------
+   Drops slowly swell on the tips of the header thorns and fall, each on its
+   own slow clock; a drop gathers under the play diamond while music plays;
+   the player's thorn strip glows with the music. All transform/opacity only,
+   so it costs next to nothing, and it all stops for "reduce motion". */
+const Blood = {
+  calm: matchMedia('(prefers-reduced-motion: reduce)'),
+  init() {
+    if (this.calm.matches) return;
+    this.layer = document.createElement('div');
+    this.layer.className = 'drips';
+    this.layer.setAttribute('aria-hidden', 'true');
+    $('.band-top .thorns').appendChild(this.layer);
+    this.build();
+    let t;
+    addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => this.build(), 250); });
+    this.glow = document.createElement('div');
+    this.glow.className = 'beat-glow';
+    this.glow.setAttribute('aria-hidden', 'true');
+    $('.band-bottom').prepend(this.glow);
+  },
+  build() {
+    const tips = thornTile.tips['demo-vault'] || [];
+    const W = this.layer.clientWidth || innerWidth;
+    let html = '';
+    for (let off = 0; off < W; off += 480) {
+      for (const [x, y] of tips) {
+        if (off + x > W - 4 || Math.random() > 0.42) continue;
+        const dur = 11 + Math.random() * 14, size = 3.4 + Math.random() * 1.8;
+        html += `<i class="drop" style="left:${(off + x).toFixed(1)}px;top:${(y - 1.2).toFixed(1)}px;--s:${size.toFixed(2)}px;--dur:${dur.toFixed(1)}s;--del:${(-Math.random() * dur).toFixed(1)}s"></i>`;
+      }
+    }
+    this.layer.innerHTML = html;
+  },
+  lvl: 0, raf: 0, buf: null,
+  // called by UI.sync: run the glow loop only while music plays
+  sync() {
+    if (!this.glow || this.raf || !Engine.playing || !Engine.analyser) return;
+    const tick = () => {
+      const an = Engine.analyser;
+      if (!this.buf) this.buf = new Float32Array(an.fftSize);
+      an.getFloatTimeDomainData(this.buf);
+      let sum = 0;
+      for (let i = 0; i < this.buf.length; i += 2) sum += this.buf[i] * this.buf[i];
+      const rms = Math.sqrt(sum / (this.buf.length / 2));
+      const target = Engine.playing ? Math.min(1, rms * 3.2) : 0;
+      this.lvl += (target - this.lvl) * (target > this.lvl ? 0.45 : 0.08);
+      this.glow.style.opacity = this.lvl.toFixed(3);
+      if (Engine.playing || this.lvl > 0.01) this.raf = requestAnimationFrame(tick);
+      else { this.raf = 0; this.glow.style.opacity = 0; }
+    };
+    this.raf = requestAnimationFrame(tick);
+  },
+};
+
 /* ---------- button shapes ----------
    Main buttons are tribal blades (pointed ends, hooked thorns) drawn as a
    9-slice border-image, so they stretch to any label. Small actions get a
@@ -426,6 +485,15 @@ const Engine = {
     this.master = this.ctx.createGain();
     this.master.gain.value = Settings.gain();
     this.master.connect(this.ctx.destination);
+    try {
+      // songs go through a bus before the volume, so the glow follows the
+      // music itself, not how loud the volume knob is
+      this.bus = this.ctx.createGain();
+      this.bus.connect(this.master);
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 1024;
+      this.bus.connect(this.analyser);
+    } catch { this.bus = this.master; this.analyser = null; }
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* ignore */ }
     this.ctx.onstatechange = () => {
       if (this.ctx.state === 'interrupted' && this.playing) { this.playing = false; Silent.pause(); UI.sync(); }
@@ -459,7 +527,7 @@ const Engine = {
     src.buffer = buf;
     const fade = ctx.createGain(), trim = ctx.createGain();
     trim.gain.value = dbToGain(S.tracks.get(id)?.trimDb);
-    src.connect(fade); fade.connect(trim); trim.connect(this.master);
+    src.connect(fade); fade.connect(trim); trim.connect(this.bus || this.master);
     src.onended = () => { try { src.disconnect(); fade.disconnect(); trim.disconnect(); } catch { /* ignore */ } };
     src.start(when, offset);
     return { id, src, fade, trim, when, offset, dur: buf.duration, end: when + buf.duration - offset };
@@ -826,11 +894,13 @@ const UI = {
     const thumb = a ? coverHTML(a, '', true) : '';
     if (this.lastThumb !== thumb) { $('#plThumb').innerHTML = thumb; this.lastThumb = thumb; }
     const btn = $('#btnPlay');
-    btn.innerHTML = Engine.playing ? I.pause : I.play;
+    const st = Engine.playing ? 'pause' : 'play';
+    if (btn.dataset.st !== st) { btn.innerHTML = I[st] + '<i class="pdrip" aria-hidden="true"></i>'; btn.dataset.st = st; }
     btn.setAttribute('aria-label', Engine.playing ? 'Pause' : 'Play');
     btn.classList.toggle('loading', !!Engine.loadingId);
     setStrip($('#plStrip'), t ? t.name + '  †  ' + albumTitle(a) : 'Nothing playing  †  Demo Vault');
     document.body.classList.toggle('is-playing', Engine.playing);
+    Blood.sync();
     $$('.trk').forEach(r => {
       r.classList.toggle('playing', r.dataset.id === id);
       r.classList.toggle('paused', !Engine.playing);
@@ -2008,6 +2078,7 @@ async function boot() {
   rootStyle.setProperty('--diamond', diamondImg(false));
   rootStyle.setProperty('--diamond-hi', diamondImg(true));
   UI.init();
+  Blood.init();
   Media.init();
   bindGlobal();
   if (!location.hash) {
