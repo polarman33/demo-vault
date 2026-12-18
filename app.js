@@ -2149,4 +2149,31 @@ async function boot() {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }
+/* ---------- load-up: glitch curtain ----------
+   Static over two black halves, DV glitches in with DEMO VAULT under it, a red
+   flash, blood hangs off the thorn edges, then the curtain splits open onto
+   the app. Waits (max 0.7 s) for the Eater font so DV never shows in a
+   fallback font; tap or any key skips it; "reduce motion" skips it entirely. */
+(function intro() {
+  const el = $('#boot');
+  if (!el) return;
+  const done = () => el.remove();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
+  const root = document.documentElement.style;
+  root.setProperty('--thorns-down', thornTile(false));
+  root.setProperty('--thorns-up', thornTile(true, 'demo-vault-player'));
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    el.classList.remove('wait');
+    setTimeout(done, 2200);
+  };
+  (document.fonts && document.fonts.load ? document.fonts.load('60px Eater') : Promise.resolve()).then(start, start);
+  setTimeout(start, 700);
+  const skip = () => { el.classList.add('skip'); setTimeout(done, 250); };
+  el.addEventListener('pointerdown', skip, { once: true });
+  addEventListener('keydown', skip, { once: true });
+})();
+
 boot();
