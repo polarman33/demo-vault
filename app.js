@@ -2146,7 +2146,24 @@ async function boot() {
   setInterval(() => { Engine.tick(); UI.frame(); }, 100);
   for (const t of S.tracks.values()) if (!t.duration) Measure.add(t.id);
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // Updates: the browser always asks for a fresh sw.js, and checks again
+    // whenever the app comes back on screen (a phone app usually resumes
+    // instead of reopening). When a new version takes over, the page reloads
+    // itself, unless music is playing; then it waits until you pause.
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      const check = () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); };
+      document.addEventListener('visibilitychange', check);
+      setInterval(check, 30 * 60 * 1000);
+    }).catch(() => {});
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading) return;
+      const go = () => { if (reloading) return; reloading = true; location.reload(); };
+      if (!Engine.playing) { go(); return; }
+      toast('Update ready: it loads when you pause', 5000);
+      const wait = setInterval(() => { if (!Engine.playing) { clearInterval(wait); go(); } }, 1000);
+    });
   }
 }
 /* ---------- load-up: glitch curtain ----------
