@@ -211,6 +211,17 @@ const Blood = {
     this.build();
     let t;
     addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => this.build(), 250); });
+    // embers drift up off the player while music plays
+    const em = document.createElement('div');
+    em.className = 'embers';
+    em.setAttribute('aria-hidden', 'true');
+    let h = '';
+    for (let i = 0; i < 14; i++) {
+      const dur = 5 + Math.random() * 6;
+      h += `<i style="left:${(3 + Math.random() * 94).toFixed(1)}%;--dur:${dur.toFixed(1)}s;--del:${(-Math.random() * dur).toFixed(1)}s;--x:${(Math.random() * 40 - 20).toFixed(0)}px;--h:${(50 + Math.random() * 90).toFixed(0)}px;--s:${(1.5 + Math.random() * 1.8).toFixed(1)}px"></i>`;
+    }
+    em.innerHTML = h;
+    $('.band-bottom').appendChild(em);
     this.glow = document.createElement('div');
     this.glow.className = 'beat-glow';
     this.glow.setAttribute('aria-hidden', 'true');
@@ -1472,6 +1483,17 @@ function render() {
   if (view.name === 'album') renderAlbum();
   else if (view.name === 'notes') renderNotes();
   else renderHome();
+  // fade the page in only when you go somewhere new, not on every refresh
+  const key = view.name + ':' + (view.id || '');
+  if (key !== render.last) {
+    render.last = key;
+    const v = $('#view');
+    v.classList.remove('enter');
+    void v.offsetWidth;
+    v.classList.add('enter');
+    clearTimeout(render.t);
+    render.t = setTimeout(() => v.classList.remove('enter'), 1400);
+  }
   UI.sync();
 }
 

@@ -871,3 +871,92 @@ body.is-playing .pdrip { animation: drip 9s 2s infinite; }
   will-change: opacity;
 }
 @media (prefers-reduced-motion: reduce) { .drop, .pdrip, .beat-glow { display: none; } }
+
+/* ================= subtle motion ================= */
+/* page fades up when you open it; cards and songs follow one after another */
+#view.enter .wrap > *, #view.enter .card, #view.enter .trk {
+  animation: rise .55s cubic-bezier(.2,.7,.2,1) both;
+}
+#view.enter .wrap > :nth-child(2) { animation-delay: .05s; }
+#view.enter .wrap > :nth-child(3) { animation-delay: .1s; }
+#view.enter .wrap > :nth-child(n+4) { animation-delay: .15s; }
+#view.enter .card:nth-child(1), #view.enter .trk:nth-child(1) { animation-delay: .08s; }
+#view.enter .card:nth-child(2), #view.enter .trk:nth-child(2) { animation-delay: .13s; }
+#view.enter .card:nth-child(3), #view.enter .trk:nth-child(3) { animation-delay: .18s; }
+#view.enter .card:nth-child(4), #view.enter .trk:nth-child(4) { animation-delay: .23s; }
+#view.enter .card:nth-child(5), #view.enter .trk:nth-child(5) { animation-delay: .28s; }
+#view.enter .card:nth-child(6), #view.enter .trk:nth-child(6) { animation-delay: .33s; }
+#view.enter .card:nth-child(n+7), #view.enter .trk:nth-child(n+7) { animation-delay: .38s; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+
+/* film grain moves like real film */
+.grain { inset: -80px; animation: grain 1s steps(6) infinite; will-change: transform; }
+@keyframes grain {
+  0% { transform: translate(0, 0); } 17% { transform: translate(-31px, 17px); } 33% { transform: translate(22px, -41px); }
+  50% { transform: translate(-48px, -12px); } 67% { transform: translate(38px, 29px); } 83% { transform: translate(-9px, 52px); }
+}
+
+/* embers rising off the player while music plays */
+.embers { position: absolute; left: 0; right: 0; bottom: 100%; height: 0; pointer-events: none; }
+.embers i {
+  position: absolute; bottom: 0; width: var(--s); height: var(--s); background: #ff4a52; opacity: 0;
+  box-shadow: 0 0 6px 1px rgba(255,50,60,.8); transform: rotate(45deg);
+}
+body.is-playing .embers i { animation: ember var(--dur) var(--del) linear infinite; }
+@keyframes ember {
+  0% { opacity: 0; transform: translate(0, 0) rotate(45deg) scale(1); }
+  12% { opacity: .75; }
+  70% { opacity: .35; }
+  100% { opacity: 0; transform: translate(var(--x), calc(var(--h) * -1)) rotate(225deg) scale(.4); }
+}
+
+/* a slow light passes over the song that is playing */
+.trk { position: relative; overflow: hidden; }
+.trk.playing::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%; pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255,70,80,.09) 45%, rgba(255,200,200,.06) 50%, transparent);
+  transform: translateX(-110%); animation: sweep 5.5s 1s ease-in-out infinite;
+}
+.trk.playing.paused::after { animation-play-state: paused; opacity: 0; }
+@keyframes sweep { 0% { transform: translateX(-110%); } 45%, 100% { transform: translateX(260%); } }
+
+/* dialogs ease open */
+dialog[open] { animation: dlg-in .28s cubic-bezier(.2,.8,.2,1); }
+dialog[open]::backdrop { animation: fade-in .28s ease; }
+@keyframes dlg-in { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+@keyframes fade-in { from { opacity: 0; } }
+@media (max-width: 760px) { dialog.sheet[open] { animation: sheet-in .3s cubic-bezier(.2,.8,.2,1); } }
+@keyframes sheet-in { from { transform: translateY(100%); } }
+
+/* a streak of light crosses a cover when you point at it */
+.card .cover { position: relative; overflow: hidden; }
+.card .cover::after {
+  content: ""; position: absolute; inset: -20%; pointer-events: none; z-index: 1;
+  background: linear-gradient(115deg, transparent 40%, rgba(255,235,235,.13) 49%, rgba(255,60,70,.1) 52%, transparent 60%);
+  transform: translateX(-70%);
+}
+.card:hover .cover::after { transform: translateX(70%); transition: transform .9s cubic-bezier(.3,.6,.3,1); }
+
+/* the play diamond breathes while paused */
+body:not(.is-playing) .pl-play { animation: breathe 3.2s ease-in-out infinite; }
+@keyframes breathe {
+  0%, 100% { filter: drop-shadow(0 0 6px rgba(255,45,55,.35)); }
+  50% { filter: drop-shadow(0 0 14px rgba(255,45,55,.75)); }
+}
+
+/* page titles flicker now and then, like an old neon sign */
+.pagehead h1, .hero h1, .nlist-head h1 { animation: neon 11s 3s infinite; }
+@keyframes neon {
+  0%, 92%, 100% { opacity: 1; }
+  93% { opacity: .55; } 93.6% { opacity: 1; } 94.4% { opacity: .7; } 95% { opacity: 1; }
+}
+
+/* the stars at the strip ends glint */
+.strip::before, .strip::after { animation: glint 6s ease-in-out infinite; }
+.strip::after { animation-delay: 3s; }
+@keyframes glint { 0%, 80%, 100% { filter: none; } 88% { filter: brightness(1.8) drop-shadow(0 0 4px #ff3a44); } }
+
+@media (prefers-reduced-motion: reduce) {
+  #view.enter *, .grain, .embers, .trk.playing::after, dialog[open], .pl-play, .pagehead h1, .hero h1, .nlist-head h1, .strip::before, .strip::after { animation: none !important; }
+  .embers { display: none; }
+}
