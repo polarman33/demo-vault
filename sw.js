@@ -1,5 +1,5 @@
 // Demo Vault offline cache. Songs and notes live in IndexedDB, not here.
-const CACHE = 'demo-vault-v23';
+const CACHE = 'demo-vault-v24';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon-32.png', './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', e => {

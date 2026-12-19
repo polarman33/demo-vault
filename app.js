@@ -1205,7 +1205,7 @@ const UI = {
     const who = t ? trackPeople(t) : [];
     $('#plSub').textContent = a ? albumTitle(a) + (who.length ? ' \u00b7 ' + who.join(', ') : a.artist ? ' \u00b7 ' + a.artist : '') : 'Pick a demo album';
     const thumb = a ? coverHTML(a, '', true) : '';
-    if (this.lastThumb !== thumb) { $('#plThumb').innerHTML = thumb; this.lastThumb = thumb; }
+    if (this.lastThumb !== thumb) { $('#plThumb').innerHTML = thumb; $('#plThumb').classList.toggle('idle', !a); this.lastThumb = thumb; }
     const btn = $('#btnPlay');
     const st = Engine.playing ? 'pause' : 'play';
     if (btn.dataset.st !== st) { btn.innerHTML = I[st] + '<i class="pdrip" aria-hidden="true"></i>'; btn.dataset.st = st; }
@@ -1544,9 +1544,12 @@ const Notes = {
     return q ? all.filter(n => (String(n.title || '') + '\n' + n.text).toLowerCase().includes(q)) : all;
   },
   item(n) {
+    const d = new Date(n.updated), now = new Date();
+    const mon = d.toLocaleDateString(undefined, { month: 'short' }).toUpperCase() + (d.getFullYear() !== now.getFullYear() ? ` \u2019${String(d.getFullYear()).slice(2)}` : '');
     return `<li><a class="nitem${n.id === view.id ? ' on' : ''}" href="#/n/${n.id}" data-id="${n.id}">
-      <span class="nt">${n.pinned ? I.pin : ''}<span>${esc(nTitle(n))}</span></span>
-      <span class="ns"><time>${esc(fmtWhen(n.updated))}</time>${esc(nSnippet(n) || ' ')}</span></a></li>`;
+      <time class="nd" datetime="${d.toISOString()}" title="${esc(fmtWhen(n.updated))}"><b>${d.getDate()}</b><small>${esc(mon)}</small></time>
+      <span class="nb"><span class="nt">${n.pinned ? I.pin : ''}<span>${esc(nTitle(n))}</span></span>
+      <span class="ns">${esc(nSnippet(n) || ' ')}</span></span></a></li>`;
   },
   listHTML() {
     const list = this.filtered();
@@ -1852,7 +1855,13 @@ function tagsHTML(t) {
     const cls = d >= 2 ? ' hot' : d <= -2 ? ' quiet' : '';
     out.push(`<span class="tg ld${cls}" title="Loudness ${t.lufs} LUFS \u00b7 peak ${t.peak} dB${cls ? ` \u00b7 ${Math.abs(d).toFixed(1)} dB ${d > 0 ? 'louder' : 'quieter'} than the album` : ''}">${t.lufs}${cls ? ` <b>${d > 0 ? '+' : ''}${d.toFixed(1)}</b>` : ''}</span>`);
   }
-  if (t.status) out.push(`<span class="tg st st-${t.status}">${statusLabel(t.status)}</span>`);
+  if (t.status) {
+    // each song's stamp lands at its own slight angle, the same every time
+    let h = 0;
+    for (const c of t.id) h = (h * 31 + c.charCodeAt(0)) | 0;
+    const rot = ((Math.abs(h) % 9) - 5) * 0.8 + (h & 1 ? 0.4 : -0.4);
+    out.push(`<span class="tg st st-${t.status}" style="--rot:${rot.toFixed(1)}deg">${statusLabel(t.status)}</span>`);
+  }
   return out.join('');
 }
 
@@ -1883,7 +1892,7 @@ function renderAlbum() {
   const al = albumLoud(a);
   if (al) facts.push(`\u2248 ${al.median.toFixed(1)} LUFS` + (al.n > 1 ? ` \u00b7 ${al.spread.toFixed(1)} dB spread` : ''));
   const doneN = tracks.filter(t => t.status === 'done').length, anyStatus = tracks.some(t => t.status);
-  const progress = n && anyStatus ? `<div class="prog" title="${doneN} of ${n} songs done"><i style="width:${(doneN / n * 100).toFixed(1)}%"></i><span>${doneN} of ${n} done</span></div>` : '';
+  const progress = n && anyStatus ? `<div class="prog" title="${doneN} of ${n} songs done"><div class="prog-bar"><i style="width:${(doneN / n * 100).toFixed(1)}%"><b></b></i></div><div class="prog-l">${doneN} of ${n}<small>done</small></div></div>` : '';
   Loud.add(a.trackIds);
   const scroll = $('#view').scrollTop;
   $('#view').innerHTML = `

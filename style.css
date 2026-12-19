@@ -1133,3 +1133,60 @@ body.is-playing .rng-seek .rng-drip { animation: vdrip 3.4s 1s ease-in infinite;
   .pl-knobs { flex-wrap: wrap; row-gap: 2px; }
   .pl-tools { width: 100%; justify-content: flex-end; margin: 0; }
 }
+
+
+/* ================= song status: ink stamps (picked 2026-12-19) ================= */
+/* loudness and lyrics are plain text now; status is a rough stamp, each song's at its own tilt */
+.tags { gap: 9px; }
+.tg.ld, .tg.lyr-tag, .tg.mk-count, .tags .trim { border: 0; background: none; box-shadow: none; padding: 3px 0; }
+.tg.ld.hot, .tg.ld.quiet { color: #fff; background: none; box-shadow: none; }
+.tg.ld.hot::after, .tg.ld.quiet::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 4px; background: var(--red3); vertical-align: 1px; }
+.tg.ld.hot::after { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.tg.ld.quiet::after { clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.tg.lyr-tag { font: 600 9px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: #c9b5af; }
+.tg.lyr-tag::before { content: "\00B6"; color: var(--red2); margin-right: 3px; font-size: 11px; }
+.tg.st {
+  font: 400 11px/1 Impact, Haettenschweiler, "Arial Narrow", sans-serif; letter-spacing: .12em; text-transform: uppercase; padding: 3px 6px 2px; background: none;
+  border: 1.5px solid currentColor; outline: 1px solid currentColor; outline-offset: 1.5px; transform: rotate(var(--rot, -3deg));
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='20'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2' seed='3'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 1.7'/%3E%3C/filter%3E%3Crect width='60' height='20' filter='url(%23n)'/%3E%3C/svg%3E");
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='20'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2' seed='3'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 1.7'/%3E%3C/filter%3E%3Crect width='60' height='20' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.tg.st.st-mastered { color: #ff5a62; }
+.tg.st.st-done { color: var(--red3); background: none; border-color: currentColor; text-shadow: 0 0 6px rgba(255,40,50,.5); }
+
+/* ================= album progress: blood line with a drop (picked 2026-12-19) ================= */
+.prog { height: auto; max-width: 320px; margin-top: 12px; background: none; box-shadow: none; }
+.prog-bar { position: relative; height: 8px; background: #120405; }
+.prog-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(180deg, #ff3a44, #8a0912); box-shadow: 0 0 10px rgba(255,40,50,.6); }
+.prog-bar b {
+  position: absolute; right: -2.5px; top: 6px; width: 5px; height: 9px; transform-origin: 50% 0;
+  background: radial-gradient(circle at 40% 70%, #ff6a70 0 14%, #c4111b 45%, #5e050b);
+  border-radius: 50% 50% 50% 50% / 35% 35% 65% 65%;
+  animation: prog-drip 7s 1.5s ease-in infinite;
+}
+@keyframes prog-drip {
+  0% { transform: scale(.3); opacity: 1; }
+  55% { transform: scale(1, 1.15); opacity: 1; }
+  70% { transform: translateY(26px) scale(.7, 1.6); opacity: 0; }
+  71%, 100% { transform: scale(.3); opacity: 0; }
+}
+.prog-l { font: 14px/1 var(--head); letter-spacing: .04em; margin-top: 10px; color: #f1e7e5; }
+.prog-l small { font: 600 9px var(--mono); color: var(--dim); letter-spacing: .14em; text-transform: uppercase; margin-left: 6px; }
+@media (min-width: 761px) { .prog { margin-bottom: 10px; } }
+@media (max-width: 760px) { .prog { margin-top: 8px; } .prog-bar { height: 6px; } .prog-bar b { top: 4px; } .prog-l { font-size: 12px; margin-top: 7px; } }
+@media (prefers-reduced-motion: reduce) { .prog-bar b { animation: none; } }
+
+/* ================= player: empty thorned star when nothing plays (picked 2026-12-19) ================= */
+.pl-thumb.idle {
+  border: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50,4L60,30L70,20L66,38L96,50L66,62L70,80L60,70L50,96L40,70L30,80L34,62L4,50L34,38L30,20L40,30Z' fill='%23120304' stroke='%235a1016' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+  filter: drop-shadow(0 0 4px rgba(255,40,50,.25)); overflow: visible;
+}
+
+/* ================= notes list: big date on the left (picked 2026-12-19) ================= */
+.nitem { display: grid; grid-template-columns: 44px minmax(0,1fr); gap: 12px; align-items: center; padding: 10px 14px 10px 10px; }
+.nd { text-align: center; border-right: 1px solid #3f0e12; padding-right: 10px; }
+.nd b { display: block; font: 20px/1 var(--head); color: #f1e7e5; font-weight: 400; }
+.nd small { display: block; font: 600 9px var(--mono); letter-spacing: .14em; color: var(--red2); margin-top: 3px; white-space: nowrap; }
+.nitem .nb { display: block; min-width: 0; }
+.nitem .ns { margin-top: 1px; color: #a8918c; }
+.nitem.on .nd small, .nitem:hover .nd small { color: var(--red3); }
