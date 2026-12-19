@@ -196,36 +196,60 @@ function seeded(str) {
 
 /* ---------- thorn edge ----------
    One hand-drawn strip of hooked thorns (black, white outline, a few blood
-   drips), made once and tiled along the header, the player and dividers. */
-function thornTile(up, seed = 'demo-vault') {
-  const R = seeded(seed), W = 480, H = 22, base = 3, f = n => n.toFixed(1);
-  let e = '', x = W - 5;
-  const drips = [], tips = [];
+   drips), made once and tiled along the header, the player and dividers.
+   The strip is wide (1440px) so the repeat doesn't show. Along it, three slow
+   random walks change how packed the thorns are (tight clusters, bare
+   stretches), how big they run, and which way they lean. Thorns come as tiny
+   nubs, ordinary ones, and big curled hooks that sometimes grow a side barb.
+   A soft red glow sits behind the outline. glowOnly draws just that glow,
+   for the header's slow breathing layer. */
+function thornTile(up, seed = 'demo-vault', glowOnly = false) {
+  const R = seeded(seed + ':v2'), W = thornTile.W, H = thornTile.H, base = 3, f = n => n.toFixed(1);
+  let e = '', x = W - 8, dens = R(), leanBias = -0.25, size = 1;
+  const drips = [], tips = [], barbs = [];
   e += `L${W},${base}L${f(x)},${base}`;
-  while (x > 12) {
-    const w = 4 + R() * 4;
-    const long = R() < 0.13;
-    const k = long ? 11 + R() * 6 : 3.5 + R() * 6;
-    const lean = (R() - 0.65) * w * 1.4; // hooks lean the same way, like a vine
-    const b1 = x, b2 = x - w, tip = x - w * 0.5 + lean;
-    e += `L${f(b1)},${base}Q${f(b1 - w * 0.1)},${f(base + k * 0.65)} ${f(tip)},${f(base + k)}Q${f(b2 + w * 0.15)},${f(base + k * 0.2)} ${f(b2)},${base}`;
-    if (long && drips.length < 2 && R() < 0.5) drips.push([tip, base + k]);
-    else if (k > 8) tips.push([tip, base + k]);
-    x = b2 - (1.5 + R() * 9);
+  while (x > 16) {
+    dens = clamp(dens + (R() - 0.5) * 0.35, 0, 1);
+    leanBias = clamp(leanBias + (R() - 0.5) * 0.12, -0.42, 0.02);
+    size = clamp(size + (R() - 0.5) * 0.22, 0.75, 1.25);
+    const r = R(), kind = r < 0.17 ? 2 : r < 0.35 ? 0 : 1; // 0 nub, 1 ordinary, 2 big hook
+    const w = [2.6 + R() * 2.2, 4 + R() * 4, 6.5 + R() * 4][kind];
+    const k = [1.6 + R() * 2.4, (4.5 + R() * 6.5) * size, Math.min(21, (12.5 + R() * 7.5) * size)][kind];
+    const lean = (leanBias + (R() - 0.5) * 0.3) * w * 1.3;
+    const curl = kind === 2 ? lean * (0.3 + R() * 0.35) : 0;
+    const b1 = x, b2 = x - w, tip = x - w * 0.5 + lean + curl, ty = base + k;
+    e += `L${f(b1)},${base}C${f(b1 - w * 0.05)},${f(base + k * 0.45)} ${f(tip - curl * 1.4 + w * 0.12)},${f(base + k * 0.86)} ${f(tip)},${f(ty)}`
+       + `C${f(tip - curl * 0.9 - w * 0.08)},${f(base + k * 0.6)} ${f(b2 + w * 0.12)},${f(base + k * 0.18)} ${f(b2)},${base}`;
+    if (kind === 2 && R() < 0.55) {
+      // a small barb growing off the back of a big hook, drawn behind it
+      const bx = b1 - w * 0.08 + lean * 0.25, by = base + k * (0.3 + R() * 0.2), bl = 2.5 + R() * 2.5;
+      barbs.push(`M${f(bx - 1.6)},${f(by - 1.2)}L${f(bx + bl * 0.9)},${f(by + bl * 0.55)}L${f(bx + 0.4)},${f(by + 1.6)}Z`);
+    }
+    if (kind === 2 && drips.length < 4 && R() < 0.35) drips.push([tip, ty]);
+    else if (k > 8) tips.push([tip, ty]);
+    x = b2 - (dens < 0.3 ? 0.8 + R() * 2.5 : dens > 0.82 ? 8 + R() * 14 : 2 + R() * 6);
   }
   e += `L0,${base}`;
-  let g = `<path fill="#000" d="M0,0H${W}V${base}${e.slice(e.indexOf('L', 1))}Z"/>`;
-  g += `<path fill="none" stroke="#f1e7e5" stroke-width="1.3" stroke-linejoin="miter" d="M${W},${base}${e.slice(e.indexOf('L', 1))}"/>`;
-  drips.forEach(([dx, dy]) => {
-    const h = 3 + R() * 3;
-    g += `<path fill="#d0141e" d="M${f(dx - 0.9)},${f(dy - 1)}C${f(dx - 1)},${f(dy + h * 0.6)} ${f(dx - 1.6)},${f(dy + h)} ${f(dx)},${f(dy + h + 1.3)}C${f(dx + 1.6)},${f(dy + h)} ${f(dx + 1)},${f(dy + h * 0.6)} ${f(dx + 0.9)},${f(dy - 1)}Z"/>`;
-  });
-  thornTile.tips[seed + (up ? ':up' : '')] = tips;
+  const edge = e.slice(e.indexOf('L', 1));
+  let g = `<g filter="url(#b)" opacity="${glowOnly ? 1 : 0.5}"><path fill="none" stroke="#ff2a36" stroke-width="2.6" d="M${W},${base}${edge}"/>${barbs.map(d => `<path d="${d}" fill="#ff2a36"/>`).join('')}</g>`;
+  if (!glowOnly) {
+    barbs.forEach(d => { g += `<path d="${d}" fill="#000" stroke="#f1e7e5" stroke-width="1.1"/>`; });
+    g += `<path fill="#000" d="M0,0H${W}V${base}${edge}Z"/>`;
+    g += `<path fill="none" stroke="#f1e7e5" stroke-width="1.3" stroke-linejoin="miter" d="M${W},${base}${edge}"/>`;
+    drips.forEach(([dx, dy]) => {
+      const h = 3 + R() * 3;
+      g += `<path fill="#d0141e" d="M${f(dx - 0.9)},${f(dy - 1)}C${f(dx - 1)},${f(dy + h * 0.6)} ${f(dx - 1.6)},${f(dy + h)} ${f(dx)},${f(dy + h + 1.3)}C${f(dx + 1.6)},${f(dy + h)} ${f(dx + 1)},${f(dy + h * 0.6)} ${f(dx + 0.9)},${f(dy - 1)}Z"/>`;
+    });
+    thornTile.tips[seed + (up ? ':up' : '')] = tips;
+  }
   if (up) g = `<g transform="translate(0,${H}) scale(1,-1)">${g}</g>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg>`;
+  const defs = `<defs><filter id="b" x="-2%" y="-60%" width="104%" height="220%"><feGaussianBlur stdDeviation="2.2"/></filter></defs>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${defs}${g}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 thornTile.tips = {};
+thornTile.W = 1440;
+thornTile.H = 26;
 
 /* ---------- living blood ----------
    Drops slowly swell on the tips of the header thorns and fall, each on its
@@ -263,7 +287,7 @@ const Blood = {
     const tips = thornTile.tips['demo-vault'] || [];
     const W = this.layer.clientWidth || innerWidth;
     let html = '';
-    for (let off = 0; off < W; off += 480) {
+    for (let off = 0; off < W; off += thornTile.W) {
       for (const [x, y] of tips) {
         if (off + x > W - 4 || Math.random() > 0.42) continue;
         const dur = 11 + Math.random() * 14, size = 3.4 + Math.random() * 1.8;
@@ -2497,6 +2521,7 @@ async function boot() {
   rootStyle.setProperty('--thorns-down', thornTile(false));
   rootStyle.setProperty('--thorns-up', thornTile(true, 'demo-vault-player'));
   rootStyle.setProperty('--thorns-small', thornTile(false, 'demo-vault-divider'));
+  rootStyle.setProperty('--thorns-glow', thornTile(false, 'demo-vault', true));
   rootStyle.setProperty('--blade-red', bladeImg({ fill: '#b8111b', stroke: '#f1e7e5', seed: 'red' }));
   rootStyle.setProperty('--blade-red-hi', bladeImg({ fill: '#e01f2b', stroke: '#ffffff', seed: 'red' }));
   rootStyle.setProperty('--blade-blk', bladeImg({ fill: '#070303', stroke: '#e01f2b', seed: 'blk', bottom: false }));
