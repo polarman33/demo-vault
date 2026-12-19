@@ -293,6 +293,80 @@ const Blood = {
   },
 };
 
+/* ---------- notes at moments ---------- */
+const Marks = {
+  pending: null, lastKey: '',
+  start() {
+    const id = Engine.displayId(), t = id && S.tracks.get(id);
+    if (!t) { toast('Play a song first, then tap + Note at the moment you want'); return; }
+    if ($$('dialog').some(d => d.open)) return;
+    this.pending = { id, at: Math.round(Engine.pos() * 10) / 10 };
+    $('#markAt').textContent = fmtTime(this.pending.at);
+    $('#markSong').textContent = t.name;
+    $('#markText').value = '';
+    $('#markDlg').showModal();
+    $('#markText').focus();
+  },
+  async save() {
+    const p = this.pending, t = p && S.tracks.get(p.id);
+    $('#markDlg').close();
+    this.pending = null;
+    if (!t) return;
+    t.marks = [...(t.marks || []), { id: uid(), at: p.at, text: $('#markText').value.trim(), created: Date.now() }].sort((a, b) => a.at - b.at);
+    await saveTrack(t);
+    toast(`Note saved at ${fmtTime(p.at)}`, 1600);
+    if (view.name === 'album' && view.id === t.albumId) renderAlbum();
+    this.draw();
+  },
+  // small diamonds on the song bar where this song has notes, plus the loop section
+  draw() {
+    const w = $('#seek') && $('#seek').parentElement;
+    if (!w || !w.classList.contains('rng')) return;
+    const id = Engine.displayId(), t = id && S.tracks.get(id), d = Engine.duration();
+    const lp = Engine.loop && Engine.loop.id === id ? Engine.loop : null, la = Engine.loopA && Engine.loopA.id === id ? Engine.loopA : null;
+    const key = [id, d && d.toFixed(1), t && t.marks ? t.marks.map(m => m.at + m.text).join('|') : '', lp ? lp.a + '-' + lp.b : '', la ? la.at : ''].join('/');
+    if (key === this.lastKey) return;
+    this.lastKey = key;
+    let box = w.querySelector('.rng-marks');
+    if (!box) { box = document.createElement('span'); box.className = 'rng-marks'; w.appendChild(box); }
+    const x = s => `calc(9px + (100% - 18px) * ${clamp(s / (d || 1), 0, 1).toFixed(4)})`;
+    let h = '';
+    if (lp) h += `<i class="loop-band" style="left:${x(lp.a)};width:calc((100% - 18px) * ${((lp.b - lp.a) / (d || 1)).toFixed(4)})"></i>`;
+    if (la) h += `<i class="loop-a" style="left:${x(la.at)}"></i>`;
+    if (t && t.marks && d) h += t.marks.map(m => `<button class="mk" style="left:${x(m.at)}" data-act="seek-mark" data-at="${m.at}" title="${fmtTime(m.at)} ${esc(m.text || '')}" aria-label="Go to note at ${fmtTime(m.at)}"></button>`).join('');
+    box.innerHTML = h;
+  },
+};
+
+/* ---------- lyrics while playing ---------- */
+const Lyrics = {
+  open: false, lastKey: '',
+  toggle(on) {
+    this.open = on === undefined ? !this.open : on;
+    $('#lyrics').hidden = !this.open;
+    $('#btnLyrics').setAttribute('aria-pressed', String(this.open));
+    this.render(true);
+  },
+  render(force) {
+    if (!this.open) return;
+    const id = Engine.displayId(), t = id && S.tracks.get(id), n = t && t.lyricsId && S.notes.get(t.lyricsId);
+    const key = [id, n && n.id, n && n.updated].join('/');
+    if (!force && key === this.lastKey) return;
+    this.lastKey = key;
+    const close = '<button class="lyr-x" data-act="lyrics-close" aria-label="Close lyrics">\u00d7</button>';
+    if (!t) { $('#lyrics').innerHTML = `${close}<p class="hint">Play a song to see its lyrics here.</p>`; return; }
+    if (!n) {
+      const key = t.name.toLowerCase().replace(/^\s*\d+[\s._)-]*/, '').trim();
+      const guess = key.length >= 3 && [...S.notes.values()].find(x => hasContent(x) && nTitle(x).toLowerCase().includes(key));
+      $('#lyrics').innerHTML = `${close}<h3>${esc(t.name)}</h3><p class="hint">No lyrics linked to this song. Link a note from the song's \u22ef menu.</p>`
+        + (guess ? `<button class="btn sm ghost" data-act="lyrics-link" data-id="${guess.id}">Link \u201c${esc(nTitle(guess))}\u201d</button>` : '');
+      return;
+    }
+    $('#lyrics').innerHTML = `${close}<h3>${esc(nTitle(n))}</h3><div class="lyr-text">${esc(n.text || '')}</div><button class="btn sm ghost" data-act="lyrics-edit" data-id="${n.id}">Edit in Notes</button>`;
+    $('#lyrics').scrollTop = 0;
+  },
+};
+
 /* ---------- button shapes ----------
    Main buttons are tribal blades (pointed ends, hooked thorns) drawn as a
    9-slice border-image, so they stretch to any label. Small actions get a
@@ -400,6 +474,97 @@ async function addTrack(a, t, blob) {
   S.tracks.set(t.id, t);
 }
 async function saveTrack(t) { await DB.write(['tracks'], o => o('tracks').put(t)); }
+
+/* ---------- song status ---------- */
+const STATUSES = [['writing', 'Writing'], ['recorded', 'Recorded'], ['mixing', 'Mixing'], ['mastered', 'Mastered'], ['done', 'Done']];
+const statusLabel = s => (STATUSES.find(x => x[0] === s) || [])[1] || '';
+
+/* ---------- loudness (about LUFS, ITU-R BS.1770 gating) ----------
+   Decodes one song at a time at 24 kHz (keeps phone memory low), runs the
+   K-weighting filters in JS, and gates 400 ms blocks. Good to about a
+   quarter dB: plenty to see which song sticks out. */
+const Loud = {
+  q: [], busy: false,
+  key: t => `${t.size}:${t.file}`,
+  need: t => t && t.lufsKey !== Loud.key(t),
+  add(ids) { for (const id of ids) if (!this.q.includes(id) && this.need(S.tracks.get(id))) this.q.push(id); this.run(); },
+  async run() {
+    if (this.busy) return;
+    this.busy = true;
+    while (this.q.length) {
+      const id = this.q.shift(), t = S.tracks.get(id);
+      if (!this.need(t)) continue;
+      try {
+        const r = await this.measure(id);
+        const now = S.tracks.get(id);
+        if (now && r) {
+          Object.assign(now, { lufs: r.lufs, peak: r.peak, lufsKey: this.key(now) });
+          await saveTrack(now);
+          if (view.name === 'album' && view.id === now.albumId) renderAlbum();
+        }
+      } catch (e) { console.warn('loudness', e); }
+      await new Promise(r => setTimeout(r, 50));
+    }
+    this.busy = false;
+  },
+  async measure(id) {
+    const blob = await DB.get('blobs', id);
+    if (!blob) return null;
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!OAC) return null;
+    const sr = 24000;
+    const buf = await decodeAudio(new OAC(2, sr, sr), await blob.arrayBuffer());
+    const fs = buf.sampleRate, seg = Math.round(fs * 0.1), nseg = Math.floor(buf.length / seg);
+    if (nseg < 4) return null;
+    const bq = (b0, b1, b2, a0, a1, a2) => [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
+    let w = 2 * Math.PI * 1681.974450955533 / fs, A = Math.pow(10, 3.999843853973347 / 40), al = Math.sin(w) / (2 * 0.7071752369554196), c = Math.cos(w), sA = 2 * Math.sqrt(A) * al;
+    const shelf = bq(A * ((A + 1) + (A - 1) * c + sA), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - sA), (A + 1) - (A - 1) * c + sA, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sA);
+    w = 2 * Math.PI * 38.13547087602444 / fs; al = Math.sin(w) / (2 * 0.5003270373238773); c = Math.cos(w);
+    const hp = bq((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
+    // calibrate: the standard filters add +0.691 dB at 997 Hz; at 24 kHz ours differ a little
+    const mag = (f, hz) => { const w0 = 2 * Math.PI * hz / fs, c1 = Math.cos(w0), s1 = Math.sin(w0), c2 = Math.cos(2 * w0), s2 = Math.sin(2 * w0);
+      const nr = f[0] + f[1] * c1 + f[2] * c2, ni = -(f[1] * s1 + f[2] * s2), dr = 1 + f[3] * c1 + f[4] * c2, di = -(f[3] * s1 + f[4] * s2);
+      return (nr * nr + ni * ni) / (dr * dr + di * di); };
+    const cal = 0.691 - 10 * Math.log10(mag(shelf, 997) * mag(hp, 997));
+    const energy = new Float64Array(nseg);
+    let peak = 0;
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch);
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0, z1 = 0, z2 = 0, u1 = 0, u2 = 0;
+      for (let s = 0; s < nseg; s++) {
+        let sum = 0;
+        const end = (s + 1) * seg;
+        for (let i = s * seg; i < end; i++) {
+          const x = d[i];
+          const ax = x < 0 ? -x : x;
+          if (ax > peak) peak = ax;
+          const y = shelf[0] * x + shelf[1] * x1 + shelf[2] * x2 - shelf[3] * y1 - shelf[4] * y2;
+          x2 = x1; x1 = x; y2 = y1; y1 = y;
+          const z = hp[0] * y + hp[1] * z1 + hp[2] * z2 - hp[3] * u1 - hp[4] * u2;
+          z2 = z1; z1 = y; u2 = u1; u1 = z;
+          sum += z * z;
+        }
+        energy[s] += sum / seg;
+        if (s % 600 === 599) await new Promise(r => setTimeout(r, 0));
+      }
+    }
+    const blocks = [];
+    for (let s = 0; s + 4 <= nseg; s++) blocks.push((energy[s] + energy[s + 1] + energy[s + 2] + energy[s + 3]) / 4);
+    const L = e => -0.691 + 10 * Math.log10(e);
+    const abs = blocks.filter(e => e > 0 && L(e) > -70);
+    if (!abs.length) return { lufs: -70, peak: peak ? Math.round(20 * Math.log10(peak) * 10) / 10 : -99 };
+    const rel = L(abs.reduce((a, b) => a + b, 0) / abs.length) - 10;
+    const gated = abs.filter(e => L(e) > rel);
+    const lufs = L(gated.reduce((a, b) => a + b, 0) / gated.length);
+    return { lufs: Math.round((lufs + cal) * 10) / 10, peak: Math.round(20 * Math.log10(peak || 1e-9) * 10) / 10 };
+  },
+};
+function albumLoud(a) {
+  const v = a.trackIds.map(id => S.tracks.get(id)).filter(t => t && !Loud.need(t) && t.lufs > -70).map(t => t.lufs).sort((x, y) => x - y);
+  if (!v.length) return null;
+  const mid = v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+  return { median: mid, spread: v[v.length - 1] - v[0], n: v.length };
+}
 /* New version of a song: same track id (so its place in the album, name,
    people, level and notes stay), new audio. Writing the new file under the
    same key replaces the old one, so the old version is gone from the app. */
@@ -562,6 +727,7 @@ const Engine = {
   cur: null, nxt: null, tails: [],
   albumId: null, cueId: null, playing: false, loadingId: null,
   token: 0, sched: 0, nextPending: false, wantNext: null,
+  loop: null, loopA: null, // loop: { id, a, b } plays a section over and over; loopA: start picked, waiting for the end
 
   ensureCtx() {
     if (this.ctx) return this.ctx;
@@ -614,8 +780,10 @@ const Engine = {
     trim.gain.value = dbToGain(S.tracks.get(id)?.trimDb);
     src.connect(fade); fade.connect(trim); trim.connect(this.bus || this.master);
     src.onended = () => { try { src.disconnect(); fade.disconnect(); trim.disconnect(); } catch { /* ignore */ } };
+    const lp = this.loop && this.loop.id === id ? { a: this.loop.a, b: this.loop.b } : null;
+    if (lp) { src.loop = true; src.loopStart = lp.a; src.loopEnd = lp.b; }
     src.start(when, offset);
-    return { id, src, fade, trim, when, offset, dur: buf.duration, end: when + buf.duration - offset };
+    return { id, src, fade, trim, when, offset, dur: buf.duration, loop: lp, end: lp ? Infinity : when + buf.duration - offset };
   },
 
   kill(v, now) {
@@ -645,6 +813,9 @@ const Engine = {
     const tk = ++this.token;
     if (autoplay) { this.ctx.resume().catch(() => {}); Silent.play(); } // must run inside the tap/click
     this.killAll();
+    if (this.loop && this.loop.id !== id) this.loop = null;
+    if (this.loopA && this.loopA.id !== id) this.loopA = null;
+    if (this.loop) offset = clamp(offset, this.loop.a, this.loop.b - 0.05);
     this.albumId = albumId;
     this.cueId = id;
     this.loadingId = id;
@@ -678,6 +849,7 @@ const Engine = {
     const tk = ++this.sched;
     const cur = this.cur;
     if (!cur) return;
+    if (cur.loop) { this.wantNext = null; this.nextPending = false; return; } // looping: no next song
     const nid = nextIdOf(this.albumId, cur.id);
     this.wantNext = nid;
     if (!nid) { this.nextPending = false; return; }
@@ -765,7 +937,36 @@ const Engine = {
   },
   pos() {
     const v = this.cur;
-    return v ? clamp(v.offset + (this.ctx.currentTime - v.when), 0, v.dur) : 0;
+    if (!v) return 0;
+    let p = v.offset + (this.ctx.currentTime - v.when);
+    if (v.loop && p >= v.loop.b) p = v.loop.a + ((p - v.loop.a) % (v.loop.b - v.loop.a));
+    return clamp(p, 0, v.dur);
+  },
+  toggleLoop() {
+    const id = this.displayId();
+    if (!this.cur || !id) { toast('Play a song first, then tap Loop at the start of the part'); return; }
+    if (this.loop) { this.clearLoop(); toast('Loop off', 1200); return; }
+    const p = this.pos();
+    if (!this.loopA || this.loopA.id !== id) {
+      this.loopA = { id, at: p };
+      toast(`Loop starts at ${fmtTime(p)}. Tap Loop again at the end of the part.`, 3500);
+      UI.sync();
+      return;
+    }
+    let a = this.loopA.at, b = p;
+    if (b < a) [a, b] = [b, a];
+    if (b - a < 0.5) { toast('Make the loop at least half a second long'); return; }
+    this.loopA = null;
+    this.loop = { id, a, b };
+    toast(`Looping ${fmtTime(a)} to ${fmtTime(b)}`, 1800);
+    this.play(this.albumId, id, a, this.playing);
+  },
+  clearLoop() {
+    const had = this.loop, p = this.pos();
+    this.loop = null;
+    this.loopA = null;
+    if (had && this.cur && this.cur.id === had.id) this.play(this.albumId, had.id, p, this.playing);
+    else UI.sync();
   },
   duration() { return this.cur ? this.cur.dur : (S.tracks.get(this.displayId())?.duration || 0); },
 
@@ -799,6 +1000,7 @@ const Engine = {
   seek(t) {
     const id = this.cur?.id || this.displayId();
     if (!id) return;
+    if (this.loop && (t < this.loop.a || t >= this.loop.b)) { this.loop = null; toast('Loop off', 1200); }
     this.play(this.albumId, id, Math.max(0, t), this.playing);
   },
   next() {
@@ -887,8 +1089,9 @@ const Media = {
     h('previoustrack', () => Engine.prev());
     h('nexttrack', () => Engine.next());
     h('seekto', d => Engine.seek(d.seekTime));
-    h('seekbackward', d => Engine.seek(Engine.pos() - (d.seekOffset || 10)));
-    h('seekforward', d => Engine.seek(Engine.pos() + (d.seekOffset || 10)));
+    h('stop', () => Engine.pause());
+    // no seekbackward / seekforward: on iPhone they replace the previous / next
+    // song buttons on the lock screen with 10-second skips
   },
   update() {
     if (!this.ok) return;
@@ -900,7 +1103,8 @@ const Media = {
         const art = coverURL(a);
         navigator.mediaSession.metadata = t ? new MediaMetadata({
           title: t.name, artist: trackPeople(t).join(', ') || a?.artist || 'Demo', album: albumTitle(a),
-          artwork: art ? [{ src: art, sizes: '1000x1000', type: a.cover.type || 'image/jpeg' }] : [],
+          artwork: art ? [{ src: art, sizes: '1200x1200', type: a.cover.type || 'image/jpeg' }]
+            : [{ src: new URL('icon-512.png', location.href).href, sizes: '512x512', type: 'image/png' }],
         }) : null;
       } catch { /* ignore */ }
     }
@@ -986,6 +1190,11 @@ const UI = {
     setStrip($('#plStrip'), t ? t.name + '  †  ' + albumTitle(a) : 'Nothing playing  †  Demo Vault');
     document.body.classList.toggle('is-playing', Engine.playing);
     Blood.sync();
+    const lp = Engine.loop && Engine.loop.id === id, la = Engine.loopA && Engine.loopA.id === id;
+    $('#btnLoop').textContent = lp ? 'Loop on' : la ? 'Set end' : 'Loop';
+    $('#btnLoop').setAttribute('aria-pressed', String(!!(lp || la)));
+    Marks.draw();
+    Lyrics.render();
     $$('.trk').forEach(r => {
       r.classList.toggle('playing', r.dataset.id === id);
       r.classList.toggle('paused', !Engine.playing);
@@ -1008,6 +1217,7 @@ const UI = {
     if (ds !== this.lastDur) { $('#tDur').textContent = ds; this.lastDur = ds; }
     const now = Date.now();
     if (Engine.playing && now - this.lastMediaPos > 5000) { this.lastMediaPos = now; Media.pos(); }
+    Marks.draw();
   },
 };
 
@@ -1430,7 +1640,8 @@ const Backup = {
       }
       albums.push(out);
     }
-    const notes = withNotes ? [...S.notes.values()].filter(hasContent) : [];
+    const linked = new Set(albums.flatMap(a => a.tracks.map(t => t.lyricsId).filter(Boolean)));
+    const notes = withNotes ? [...S.notes.values()].filter(hasContent) : [...linked].map(id => S.notes.get(id)).filter(Boolean);
     const json = new TextEncoder().encode(JSON.stringify({ app: 'demo-vault', version: 1, exported: Date.now(), albums, notes }));
     const head = new Uint8Array(12);
     head.set(new TextEncoder().encode(this.MAGIC));
@@ -1605,6 +1816,22 @@ function renderHome() {
   refreshStorage();
 }
 
+function tagsHTML(t) {
+  const out = [];
+  if (t.marks && t.marks.length) out.push(`<span class="tg mk-count" title="${t.marks.length} note${t.marks.length === 1 ? '' : 's'} at moments">\u25c6 ${t.marks.length}</span>`);
+  if (t.lyricsId && S.notes.has(t.lyricsId)) out.push('<span class="tg lyr-tag" title="Has lyrics">Lyr</span>');
+  if (t.trimDb) out.push(`<span class="tg trim">${t.trimDb > 0 ? '+' : ''}${t.trimDb} dB</span>`);
+  const a = S.albums.get(t.albumId), al = a && albumLoud(a);
+  if (Loud.need(t)) out.push('<span class="tg ld wait" title="Measuring loudness">\u2026</span>');
+  else if (t.lufs > -70) {
+    const d = al && al.n > 1 ? t.lufs - al.median : 0;
+    const cls = d >= 2 ? ' hot' : d <= -2 ? ' quiet' : '';
+    out.push(`<span class="tg ld${cls}" title="Loudness ${t.lufs} LUFS \u00b7 peak ${t.peak} dB${cls ? ` \u00b7 ${Math.abs(d).toFixed(1)} dB ${d > 0 ? 'louder' : 'quieter'} than the album` : ''}">${t.lufs}${cls ? ` <b>${d > 0 ? '+' : ''}${d.toFixed(1)}</b>` : ''}</span>`);
+  }
+  if (t.status) out.push(`<span class="tg st st-${t.status}">${statusLabel(t.status)}</span>`);
+  return out.join('');
+}
+
 function trackRow(t, i) {
   const ppl = trackPeople(t);
   const note = ppl.length ? '' : ((t.notes || '').split('\n').find(l => l.trim()) || '');
@@ -1612,7 +1839,7 @@ function trackRow(t, i) {
     <button class="handle" data-idx="${i}" aria-label="Move ${esc(t.name)} (drag, or use arrow keys)">${I.grip}</button>
     <span class="num"><span class="n">${i + 1}</span><span class="eq"><i></i><i></i><i></i></span></span>
     <button class="trk-main" data-act="play-track" data-id="${t.id}"><span class="trk-name">${esc(t.name)}</span>${ppl.length ? `<span class="trk-people">${esc(ppl.join(', '))}</span>` : note ? `<span class="trk-note">${esc(note)}</span>` : ''}</button>
-    ${t.trimDb ? `<span class="trim">${t.trimDb > 0 ? '+' : ''}${t.trimDb} dB</span>` : '<span></span>'}
+    <span class="tags">${tagsHTML(t)}</span>
     <span class="dur">${fmtTime(t.duration)}</span>
     <button class="icon-btn" data-act="edit-track" data-id="${t.id}" aria-label="Edit ${esc(t.name)}">${I.more}</button>
   </li>`;
@@ -1629,6 +1856,11 @@ function renderAlbum() {
     `${n} track${n === 1 ? '' : 's'}`,
     n ? fmtTime(albumTotal(a)) : '',
   ].filter(Boolean);
+  const al = albumLoud(a);
+  if (al) facts.push(`\u2248 ${al.median.toFixed(1)} LUFS` + (al.n > 1 ? ` \u00b7 ${al.spread.toFixed(1)} dB spread` : ''));
+  const doneN = tracks.filter(t => t.status === 'done').length, anyStatus = tracks.some(t => t.status);
+  const progress = n && anyStatus ? `<div class="prog" title="${doneN} of ${n} songs done"><i style="width:${(doneN / n * 100).toFixed(1)}%"></i><span>${doneN} of ${n} done</span></div>` : '';
+  Loud.add(a.trackIds);
   const scroll = $('#view').scrollTop;
   $('#view').innerHTML = `
   <section class="wrap">
@@ -1644,6 +1876,7 @@ function renderAlbum() {
         ${a.artist ? `<div class="artist">${esc(a.artist)}</div>` : ''}
         ${a.people && a.people.length ? `<div class="people">${a.people.map(p => `<span>${esc(p)}</span>`).join('')}</div>` : ''}
         <div class="facts">${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div>
+        ${progress}
         ${a.notes ? `<p class="album-notes" data-act="toggle-notes">${esc(a.notes)}</p>` : ''}
         <div class="hero-actions">
           ${n ? `<button class="btn red" data-act="play-album" data-id="${a.id}">${I.play} Play</button>` : ''}
@@ -1892,8 +2125,12 @@ const TrackDlg = {
   open(id) {
     const t = S.tracks.get(id);
     if (!t) return;
+    // the dialog saves on close, but the close event can arrive late (e.g. a
+    // busy phone); save the previous song now so its edits never land on this one
+    if (this.unsaved) this.save();
     this.id = id;
     this.deleted = false;
+    this.unsaved = true;
     $('#tdName').value = t.name;
     $('#tdNotes').value = t.notes || '';
     $('#tdTrim').value = t.trimDb || 0;
@@ -1901,14 +2138,48 @@ const TrackDlg = {
     this.sel = new Set(t.people || []);
     $('#tdPersonIn').value = '';
     this.chips();
+    this.status = t.status || '';
+    this.statusChips();
+    this.marks();
+    this.lyricsOptions(t.lyricsId);
     $('#tdInfo').innerHTML = [
       esc(t.file), esc((t.type || '').replace('audio/', '').toUpperCase()), fmtBytes(t.size), fmtTime(t.duration),
       'Added ' + esc(fmtDate(t.added)),
       t.replaced ? `Version ${t.versions || 2}, replaced ${esc(fmtDate(t.replaced))}` : '',
+      !Loud.need(t) && t.lufs > -70 ? `Loudness ${t.lufs} LUFS, peak ${t.peak} dB` + (t.trimDb ? ` (${(t.lufs + t.trimDb).toFixed(1)} LUFS with your level)` : '') : '',
     ].filter(Boolean).join(' \u00b7 ');
     if (!$('#trackDlg').open) $('#trackDlg').showModal();
   },
   album() { const t = S.tracks.get(this.id); return t && S.albums.get(t.albumId); },
+  statusChips() {
+    $('#tdStatus').innerHTML = STATUSES.map(([v, l]) => `<button type="button" class="chip pick st-${v}" data-act="td-status" data-v="${v}" aria-pressed="${this.status === v}">${l}</button>`).join('');
+  },
+  marks() {
+    const t = S.tracks.get(this.id), m = (t && t.marks) || [];
+    $('#tdMarks').innerHTML = m.length ? m.map(x => `<li><button type="button" class="mk-at" data-act="play-mark" data-at="${x.at}" title="Play from here">${fmtTime(x.at)}</button><span class="mk-text">${esc(x.text || '(no text)')}</span><button type="button" class="mk-x" data-act="del-mark" data-mid="${x.id}" aria-label="Delete note">\u00d7</button></li>`).join('')
+      : '<li class="hint">None yet. While this song plays, tap <b>+ Note</b> in the player (or press M) to note something at that exact moment.</li>';
+  },
+  lyricsOptions(sel) {
+    const ns = [...S.notes.values()].filter(hasContent).sort((a, b) => nTitle(a).localeCompare(nTitle(b)));
+    const t = S.tracks.get(this.id);
+    if (sel && !S.notes.has(sel)) sel = '';
+    $('#tdLyrics').innerHTML = `<option value="">No lyrics linked</option><option value="__new">+ New note for \u201c${esc(t ? t.name : 'this song')}\u201d</option>`
+      + ns.map(n => `<option value="${n.id}"${n.id === sel ? ' selected' : ''}>${esc(nTitle(n))}</option>`).join('');
+    if (!sel) $('#tdLyrics').value = '';
+  },
+  async newLyricsNote() {
+    const t = S.tracks.get(this.id);
+    if (!t) return;
+    const now = Date.now();
+    const n = { id: uid(), title: t.name, text: '', created: now, updated: now, pinned: false, source: 'app' };
+    S.notes.set(n.id, n);
+    await DB.write(['notes'], o => o('notes').put(n));
+    t.lyricsId = n.id;
+    await saveTrack(t);
+    this.lyricsOptions(n.id);
+    $('#tdLyrics').value = n.id;
+    toast('New lyrics note made. Tap Open to write in it.', 3000);
+  },
   chips() {
     const a = this.album(), all = a && a.people ? a.people : [];
     $('#tdPeople').innerHTML = all.map((p, i) => `<button type="button" class="chip pick" data-act="td-person" data-i="${i}" aria-pressed="${this.sel.has(p)}">${esc(p)}</button>`).join('')
@@ -1934,6 +2205,8 @@ const TrackDlg = {
     fill($('#tdTrim'));
   },
   async save() {
+    if (!this.unsaved) return;
+    this.unsaved = false;
     const t = S.tracks.get(this.id);
     if (!t || this.deleted) return;
     t.name = $('#tdName').value.trim() || t.name;
@@ -1941,6 +2214,9 @@ const TrackDlg = {
     t.trimDb = +$('#tdTrim').value;
     const a = this.album();
     t.people = (a && a.people ? a.people : []).filter(p => this.sel.has(p));
+    t.status = this.status || '';
+    const ly = $('#tdLyrics').value;
+    if (ly !== '__new') t.lyricsId = ly || '';
     await saveTrack(t).catch(() => toast("Couldn't save the track"));
     Media.dirty = true;
     if (view.name === 'album') renderAlbum();
@@ -2010,6 +2286,38 @@ async function act(name, el) {
     case 'ad-delete': AlbumDlg.remove(); break;
     case 'td-trim-reset': $('#tdTrim').value = 0; TrackDlg.trimLabel(); Engine.setTrim(TrackDlg.id, 0); break;
     case 'td-delete': TrackDlg.remove(); break;
+    case 'td-status': { const v = el.dataset.v; TrackDlg.status = TrackDlg.status === v ? '' : v; TrackDlg.statusChips(); break; }
+    case 'play-mark': {
+      const t = S.tracks.get(TrackDlg.id);
+      if (t) { $('#trackDlg').close(); Engine.play(t.albumId, t.id, Math.max(0, +el.dataset.at - 2), true); }
+      break;
+    }
+    case 'del-mark': {
+      const t = S.tracks.get(TrackDlg.id);
+      if (!t || !t.marks) break;
+      t.marks = t.marks.filter(m => m.id !== el.dataset.mid);
+      await saveTrack(t);
+      TrackDlg.marks();
+      UI.sync();
+      break;
+    }
+    case 'seek-mark': Engine.seek(Math.max(0, +el.dataset.at - 2)); break;
+    case 'mark-cancel': $('#markDlg').close(); break;
+    case 'td-open-lyrics': {
+      const v = $('#tdLyrics').value;
+      if (v === '__new') { await TrackDlg.newLyricsNote(); break; }
+      if (!v || !S.notes.has(v)) { toast('Pick a note first'); break; }
+      $('#trackDlg').close();
+      location.hash = '#/n/' + v;
+      break;
+    }
+    case 'lyrics-link': {
+      const t = S.tracks.get(Engine.displayId());
+      if (t && S.notes.has(el.dataset.id)) { t.lyricsId = el.dataset.id; await saveTrack(t); Lyrics.render(true); if (view.name === 'album') renderAlbum(); }
+      break;
+    }
+    case 'lyrics-edit': { const id = el.dataset.id; if (S.notes.has(id)) location.hash = '#/n/' + id; break; }
+    case 'lyrics-close': Lyrics.toggle(false); break;
     case 'td-replace': {
       const t = S.tracks.get(TrackDlg.id);
       if (!t) break;
@@ -2078,6 +2386,9 @@ function bindGlobal() {
     if (e.code === 'Space') { e.preventDefault(); Engine.togglePlay(); }
     else if (e.key === 'ArrowRight' && Engine.cur) { e.preventDefault(); Engine.seek(Engine.pos() + 5); }
     else if (e.key === 'ArrowLeft' && Engine.cur) { e.preventDefault(); Engine.seek(Engine.pos() - 5); }
+    else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); Marks.start(); }
+    else if (e.key === 'l' || e.key === 'L') { e.preventDefault(); Engine.toggleLoop(); }
+    else if (e.key === 'y' || e.key === 'Y') { e.preventDefault(); Lyrics.toggle(); }
   });
 
   $('#albumForm').addEventListener('submit', e => { e.preventDefault(); AlbumDlg.save(); });
@@ -2091,6 +2402,11 @@ function bindGlobal() {
     $('#btnKnobs').setAttribute('aria-expanded', String(on));
   });
   $('#trackDlg').addEventListener('close', () => TrackDlg.save());
+  $('#tdLyrics').addEventListener('change', () => { if ($('#tdLyrics').value === '__new') TrackDlg.newLyricsNote(); });
+  $('#btnMark').addEventListener('click', () => Marks.start());
+  $('#btnLoop').addEventListener('click', () => Engine.toggleLoop());
+  $('#btnLyrics').addEventListener('click', () => Lyrics.toggle());
+  $('#markForm').addEventListener('submit', e => { e.preventDefault(); Marks.save(); });
   $('#tdTrim').addEventListener('input', () => { TrackDlg.trimLabel(); Engine.setTrim(TrackDlg.id, +$('#tdTrim').value); });
   $('#trackDlg form').addEventListener('submit', e => { e.preventDefault(); $('#trackDlg').close(); });
 

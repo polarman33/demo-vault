@@ -1045,3 +1045,75 @@ body.is-playing .rng-seek .rng-drip { animation: vdrip 3.4s 1s ease-in infinite;
 .replace-row .btn { flex: none; }
 .replace-row .hint { margin: 0; font-size: 12.5px; }
 @media (max-width: 760px) { .replace-row { flex-direction: column; align-items: flex-start; gap: 6px; } }
+
+
+/* ================= player tools: + Note, Loop, Lyrics ================= */
+.pl-tools { display: flex; gap: 4px; margin-right: 6px; }
+.tool {
+  background: none; border: 0; cursor: pointer; padding: 6px 8px 8px; color: #c9b5af;
+  font: 600 10.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+  background: var(--thorn-line) no-repeat 50% 100% / 0 6px; transition: background-size .2s, color .2s;
+}
+.tool:hover { color: var(--red3); background-size: 70% 6px; }
+.tool[aria-pressed=true] { color: #fff; background-size: 90% 6px; text-shadow: 0 0 8px rgba(255,40,50,.8); }
+@media (max-width: 1060px) { .pl-knobs { flex-wrap: wrap; row-gap: 4px; } .pl-tools { width: 100%; justify-content: center; margin: 0; } }
+
+/* marks + loop on the song bar */
+.rng-marks { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.rng-marks .mk {
+  position: absolute; top: -3px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; cursor: pointer; pointer-events: auto;
+  background: #f1e7e5; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); box-shadow: none; opacity: .85;
+}
+.rng-marks .mk:hover { background: var(--red3); opacity: 1; }
+.rng-marks .loop-band { position: absolute; top: 50%; height: 16px; margin-top: -8px; background: rgba(255,58,68,.16); border-inline: 2px solid var(--red3); }
+.rng-marks .loop-a { position: absolute; top: 50%; width: 2px; height: 18px; margin: -9px 0 0 -1px; background: var(--red3); box-shadow: 0 0 6px var(--red3); }
+
+/* lyrics panel above the player */
+.player { position: relative; }
+.lyrics {
+  position: absolute; right: 18px; bottom: calc(100% + 28px); width: min(440px, calc(100vw - 24px)); max-height: 52vh; overflow: auto;
+  background: #070303; border-top: 2px solid var(--red2); padding: 18px 22px 20px; z-index: 8;
+  box-shadow: 0 0 30px -8px rgba(255,40,50,.5), 0 20px 50px rgba(0,0,0,.85);
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  animation: dlg-in .25s cubic-bezier(.2,.8,.2,1);
+}
+.lyrics[hidden] { display: none; }
+.lyrics h3 { font: 400 22px/1.1 var(--head); margin: 0 30px 12px 0; }
+.lyr-text { white-space: pre-wrap; font-size: 15.5px; line-height: 1.6; margin-bottom: 14px; color: #efe6e4; }
+.lyr-x { position: absolute; right: 10px; top: 8px; background: none; border: 0; color: var(--dim); font-size: 24px; cursor: pointer; }
+.lyr-x:hover { color: var(--red3); }
+@media (max-width: 760px) { .lyrics { right: 0; left: 0; width: auto; max-height: 48vh; } }
+
+/* track row tags */
+.tags { display: flex; gap: 6px; align-items: center; justify-content: flex-end; margin-right: 8px; white-space: nowrap; }
+.tg { font: 11px/1 var(--mono); padding: 3px 6px; color: var(--dim); }
+.tags .trim { margin: 0; }
+.mk-count { color: #f1e7e5; }
+.lyr-tag { color: #c9b5af; border: 1px solid #3a1a1b; }
+.ld { color: #a8918c; }
+.ld.wait { color: #5a4542; }
+.ld.hot, .ld.quiet { color: #fff; background: rgba(224,31,43,.22); box-shadow: inset 0 0 0 1px var(--red2); }
+.ld b { font-weight: 700; color: var(--red3); }
+.st { text-transform: uppercase; letter-spacing: .1em; font-size: 9.5px; border: 1px solid currentColor; }
+.st-writing { color: #7d6a67; } .st-recorded { color: #b89a94; } .st-mixing { color: #e0727a; } .st-mastered { color: #ff3a44; }
+.st-done { color: #fff; background: #b8111b; border-color: #ff3a44; }
+.chip.pick.st-done[aria-pressed=true] { background: linear-gradient(180deg, #e01f2b, #7a0710); }
+@media (max-width: 760px) { .tags .ld:not(.hot):not(.quiet), .tags .mk-count, .tags .lyr-tag, .tags .trim { display: none; } .tags { margin-right: 4px; } }
+
+/* album progress */
+.prog { position: relative; height: 16px; margin-top: 10px; max-width: 320px; background: #120405; box-shadow: inset 0 0 0 1px #3a0a0d; }
+.prog i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #5e050b, #e01f2b); box-shadow: 0 0 10px rgba(255,40,50,.5); }
+.prog span { position: relative; display: block; text-align: center; font: 600 10px/16px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #fff; }
+@media (max-width: 760px) { .prog { max-width: none; margin-top: 6px; height: 13px; } .prog span { line-height: 13px; font-size: 9px; } }
+
+/* track dialog: marks list + lyrics picker */
+.marks { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 190px; overflow: auto; }
+.marks li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 4px 0; border-bottom: 1px solid #1a0607; }
+.marks li.hint { display: block; border: 0; font-size: 13px; }
+.mk-at { background: none; border: 0; cursor: pointer; font: 600 12px var(--mono); color: var(--red3); padding: 4px 2px; }
+.mk-at:hover { color: #fff; text-decoration: underline; }
+.mk-text { font-size: 14px; color: #efe6e4; overflow-wrap: anywhere; }
+.mk-x { background: none; border: 0; color: var(--dim); font-size: 18px; cursor: pointer; }
+.mk-x:hover { color: var(--red3); }
+.lyr-row { display: flex; gap: 12px; align-items: center; }
+.lyr-row select { flex: 1; min-width: 0; background: #020101; color: var(--text); border: 0; border-bottom: 1px solid #3f0e12; padding: 10px 8px; font: inherit; }
