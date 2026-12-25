@@ -499,6 +499,12 @@ async function addTrack(a, t, blob) {
 }
 async function saveTrack(t) { await DB.write(['tracks'], o => o('tracks').put(t)); }
 
+/* ---------- release type: single, EP or album (older projects count as albums) ---------- */
+const KINDS = [['single', 'Single'], ['ep', 'EP'], ['album', 'Album']];
+const kindOf = a => (a && KINDS.some(k => k[0] === a.kind) ? a.kind : 'album');
+const kindLabel = a => KINDS.find(k => k[0] === kindOf(a))[1];
+const kindWord = a => (kindOf(a) === 'ep' ? 'EP' : kindLabel(a).toLowerCase());
+
 /* ---------- song status ---------- */
 const STATUSES = [['writing', 'Writing'], ['recorded', 'Recorded'], ['mixing', 'Mixing'], ['mastered', 'Mastered'], ['done', 'Done']];
 const statusLabel = s => (STATUSES.find(x => x[0] === s) || [])[1] || '';
@@ -1203,7 +1209,7 @@ const UI = {
     const id = Engine.displayId(), t = id && S.tracks.get(id), a = t && S.albums.get(t.albumId);
     $('#plTitle').textContent = t ? t.name : 'Nothing playing';
     const who = t ? trackPeople(t) : [];
-    $('#plSub').textContent = a ? albumTitle(a) + (who.length ? ' \u00b7 ' + who.join(', ') : a.artist ? ' \u00b7 ' + a.artist : '') : 'Pick a demo album';
+    $('#plSub').textContent = a ? albumTitle(a) + (who.length ? ' \u00b7 ' + who.join(', ') : a.artist ? ' \u00b7 ' + a.artist : '') : 'Pick a demo';
     const thumb = a ? coverHTML(a, '', true) : '';
     if (this.lastThumb !== thumb) { $('#plThumb').innerHTML = thumb; $('#plThumb').classList.toggle('idle', !a); this.lastThumb = thumb; }
     const btn = $('#btnPlay');
@@ -1814,21 +1820,21 @@ function renderHome() {
   $('#view').innerHTML = `
   <section class="wrap">
     <div class="pagehead">
-      <div><div class="kicker">Private listening room</div><h1>Demo albums</h1></div>
-      <button class="btn red" data-act="new-album">${I.plus} New demo album</button>
+      <div><div class="kicker">Private listening room</div><h1>Demos</h1></div>
+      <button class="btn red" data-act="new-album">${I.plus} New demo</button>
     </div>
     ${albums.length ? `<div class="grid">${albums.map(a => {
       const n = a.trackIds.length;
       return `<a class="card" href="#/a/${a.id}">
         <div class="cover">${coverHTML(a)}${n ? `<button class="card-play" data-act="play-album" data-id="${a.id}" aria-label="Play ${esc(albumTitle(a))}">${I.play}</button>` : ''}</div>
         <div class="card-title">${esc(albumTitle(a))}</div>
-        <div class="card-sub">${esc(a.artist || 'No artist')} \u00b7 ${n} track${n === 1 ? '' : 's'}${n ? ' \u00b7 ' + fmtTime(albumTotal(a)) : ''}</div>
+        <div class="card-sub"><b class="kind kind-${kindOf(a)}">${kindLabel(a)}</b> \u00b7 ${esc(a.artist || 'No artist')} \u00b7 ${n} track${n === 1 ? '' : 's'}${n ? ' \u00b7 ' + fmtTime(albumTotal(a)) : ''}</div>
       </a>`;
     }).join('')}</div>` : `
     <div class="empty">
       <h2>No demos yet</h2>
-      <p>Make a demo album, then drop your MP3 or WAV files in. Everything stays on this device.</p>
-      <button class="btn red" data-act="new-album">${I.plus} New demo album</button>
+      <p>Make a single, EP or album, then drop your MP3 or WAV files in. Everything stays on this device.</p>
+      <button class="btn red" data-act="new-album">${I.plus} New demo</button>
     </div>`}
     <div class="move">
       <div class="kicker">Move to another device</div>
@@ -1904,11 +1910,11 @@ function renderAlbum() {
         <div class="cover-hint">Change cover<small>click, drop, or Ctrl+V</small></div>
       </div>
       <div>
-        <div class="kicker">Demo album</div>
+        <div class="kicker">Demo ${kindWord(a)}</div>
         <h1>${esc(albumTitle(a))}</h1>
         ${a.artist ? `<div class="artist">${esc(a.artist)}</div>` : ''}
         ${a.people && a.people.length ? `<div class="people">${a.people.map(p => `<span>${esc(p)}</span>`).join('')}</div>` : ''}
-        <div class="facts">${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div>
+        <div class="facts"><span class="fk">${kindLabel(a)}</span>${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div>
         ${progress}
         ${a.notes ? `<p class="album-notes" data-act="toggle-notes">${esc(a.notes)}</p>` : ''}
         <div class="hero-actions">
@@ -2075,7 +2081,9 @@ const AlbumDlg = {
   open(a) {
     this.id = a ? a.id : null;
     this.cover = undefined;
-    $('#albumDlgTitle').textContent = a ? 'Edit album info' : 'New demo album';
+    this.kind = a ? kindOf(a) : 'album';
+    this.kindChips();
+    $('#albumDlgTitle').textContent = a ? `Edit ${kindWord(a)} info` : 'New demo';
     $('#adTitle').value = a ? a.title : '';
     $('#adArtist').value = a ? a.artist : (lsGet('dv.artist', ''));
     $('#adGenre').value = a ? a.genre : '';
@@ -2088,6 +2096,9 @@ const AlbumDlg = {
     this.preview();
     $('#albumDlg').showModal();
     if (!a) $('#adTitle').focus();
+  },
+  kindChips() {
+    $('#adKind').innerHTML = KINDS.map(([v, l]) => `<button type="button" class="chip pick" data-act="ad-kind" data-v="${v}" aria-pressed="${this.kind === v}">${l}</button>`).join('');
   },
   chips() {
     $('#adPeople').innerHTML = this.people.map((p, i) => `<span class="chip">${esc(p)}<button type="button" data-act="ad-person-x" data-i="${i}" aria-label="Remove ${esc(p)}">\u00d7</button></span>`).join('')
@@ -2114,7 +2125,7 @@ const AlbumDlg = {
   async save() {
     const f = {
       title: $('#adTitle').value.trim(), artist: $('#adArtist').value.trim(), genre: $('#adGenre').value.trim(),
-      release: $('#adRelease').value, notes: $('#adNotes').value.trim(),
+      release: $('#adRelease').value, notes: $('#adNotes').value.trim(), kind: this.kind || 'album',
     };
     this.addPerson();
     f.people = [...this.people];
@@ -2315,6 +2326,7 @@ async function act(name, el) {
     case 'ad-paste': { const b = await clipboardImage(); if (b) AlbumDlg.setCover(b); break; }
     case 'ad-pick': { const [f] = await pickFiles($('#imgPick')); if (f) AlbumDlg.setCover(f); break; }
     case 'ad-clear': AlbumDlg.cover = null; AlbumDlg.preview(); break;
+    case 'ad-kind': AlbumDlg.kind = el.dataset.v; AlbumDlg.kindChips(); break;
     case 'ad-cancel': $('#albumDlg').close(); break;
     case 'ad-delete': AlbumDlg.remove(); break;
     case 'td-trim-reset': $('#tdTrim').value = 0; TrackDlg.trimLabel(); Engine.setTrim(TrackDlg.id, 0); break;

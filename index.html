@@ -60,7 +60,7 @@
       <div class="pl-thumb" id="plThumb"></div>
       <div class="pl-text">
         <div class="pl-title" id="plTitle">Nothing playing</div>
-        <div class="pl-sub" id="plSub">Pick a demo album</div>
+        <div class="pl-sub" id="plSub">Pick a demo</div>
       </div>
     </div>
     <div class="pl-ctrls">
@@ -93,7 +93,7 @@
 <!-- Album info -->
 <dialog class="dlg" id="albumDlg">
   <form method="dialog" id="albumForm">
-    <h2 id="albumDlgTitle">New demo album</h2>
+    <h2 id="albumDlgTitle">New demo</h2>
     <div class="cover-edit">
       <div class="cover" id="adCover"></div>
       <div class="cover-btns">
@@ -103,7 +103,8 @@
         <small class="hint">Ctrl+V works too, or drop a picture here.</small>
       </div>
     </div>
-    <label class="field"><span>Album name</span><input id="adTitle" maxlength="120" placeholder="Untitled demo" autocomplete="off"></label>
+    <div class="field"><span>Type</span><div class="chips pick" id="adKind"></div></div>
+    <label class="field"><span>Name</span><input id="adTitle" maxlength="120" placeholder="Untitled demo" autocomplete="off"></label>
     <div class="field-row">
       <label class="field"><span>Artist</span><input id="adArtist" maxlength="120" autocomplete="off"></label>
       <label class="field"><span>Genre / vibe</span><input id="adGenre" maxlength="80" autocomplete="off"></label>

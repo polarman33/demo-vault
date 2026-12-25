@@ -1190,3 +1190,10 @@ body.is-playing .rng-seek .rng-drip { animation: vdrip 3.4s 1s ease-in infinite;
 .nitem .nb { display: block; min-width: 0; }
 .nitem .ns { margin-top: 1px; color: #a8918c; }
 .nitem.on .nd small, .nitem:hover .nd small { color: var(--red3); }
+
+/* release type on the album cards */
+.card-sub .kind { font: 600 9.5px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--red3); }
+/* the phone hides the "Demo EP" label, so the type leads the info line there instead */
+.facts .fk { display: none; }
+@media (max-width: 760px) { .facts .fk { display: inline; color: var(--red3); } }
+@media (min-width: 761px) { .facts .fk + span::before { content: none; } }
