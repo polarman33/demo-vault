@@ -142,12 +142,32 @@ const DB = {
   },
   async all(store) { const d = await this.open(); return reqP(d.transaction(store).objectStore(store).getAll()); },
   async get(store, key) { const d = await this.open(); return reqP(d.transaction(store).objectStore(store).get(key)); },
-  async write(stores, fn) {
+  async keys(store) { const d = await this.open(); return reqP(d.transaction(store).objectStore(store).getAllKeys()); },
+  // Every normal save stamps albums, songs and notes with _m (last changed)
+  // and tells Sync what changed; raw = true is Sync itself writing what came
+  // from the other device, which must keep that device's stamps.
+  async write(stores, fn, raw = false) {
     const d = await this.open();
     const t = d.transaction(stores, 'readwrite');
-    fn(name => t.objectStore(name));
+    const now = Date.now(), puts = new Map(), blobs = [], dels = [];
+    fn(name => {
+      const st = t.objectStore(name);
+      if (raw) return st;
+      return new Proxy(st, {
+        get(o, p) {
+          if (p === 'put') return (v, k) => {
+            if (SYNCED.includes(name) && v && typeof v === 'object') { v._m = now; puts.set(name + ':' + v.id, v); }
+            if (name === 'blobs') blobs.push(k);
+            return o.put(v, k);
+          };
+          if (p === 'delete') return k => { dels.push([name, k]); return o.delete(k); };
+          const x = o[p];
+          return typeof x === 'function' ? x.bind(o) : x;
+        },
+      });
+    });
     return new Promise((res, rej) => {
-      t.oncomplete = () => res();
+      t.oncomplete = () => { if (!raw) Sync.wrote(puts, blobs, dels); res(); };
       t.onerror = () => rej(t.error);
       t.onabort = () => rej(t.error || new Error('Save cancelled'));
     });
@@ -1833,11 +1853,15 @@ function renderHome() {
     }).join('')}</div>` : `
     <div class="empty">
       <h2>No demos yet</h2>
-      <p>Make a single, EP or album, then drop your MP3 or WAV files in. Everything stays on this device.</p>
+      <p>Make a single, EP or album, then drop your MP3 or WAV files in. ${Sync.on() ? "They sync to your other device too." : "Everything stays on this device."}</p>
       <button class="btn red" data-act="new-album">${I.plus} New demo</button>
     </div>`}
+    <div class="move sync">
+      <div class="kicker">Phone + PC sync</div>
+      ${Sync.panelHTML()}
+    </div>
     <div class="move">
-      <div class="kicker">Move to another device</div>
+      <div class="kicker">Backup file</div>
       <p class="hint">Save one file with every album, song and note, put it on your other device (Files, iCloud Drive, Google Drive, USB), then open it with Load backup there. Nothing gets deleted; only what's missing gets added.</p>
       <div class="move-btns">
         <button class="btn ghost" data-act="backup-save">${I.download} Save backup</button>
@@ -2399,6 +2423,14 @@ async function act(name, el) {
     case 'export-notes': Notes.export(); break;
     case 'backup-save': Backup.save([...S.albums.keys()], true, `demo-vault-backup-${new Date().toISOString().slice(0, 10)}.demovault`); break;
     case 'backup-album': { const a = S.albums.get(view.id); if (a) Backup.save([a.id], false, `${safeName(albumTitle(a))}.demovault`); break; }
+    case 'sync-setup': Sync.openSetup('setup'); break;
+    case 'sync-link': Sync.openSetup('link'); break;
+    case 'sync-now': Sync.run(); break;
+    case 'sync-copy': Sync.copyCode(); break;
+    case 'sync-off': Sync.off(); break;
+    case 'sd-connect': Sync.connect(); break;
+    case 'sd-link': Sync.link(); break;
+    case 'sd-cancel': $('#syncDlg').close(); break;
     case 'backup-load': { const [f] = await pickFiles($('#backupPick')); if (f) Backup.load(f); break; }
     case 'import-notes': Importer.open(); break;
     case 'imp-pick': { const files = await pickFiles($('#notePick')); if (files.length) Importer.addFiles(files); break; }
@@ -2515,6 +2547,422 @@ function bindGlobal() {
   window.addEventListener('pagehide', flushAll);
 }
 
+/* ================= phone + PC sync through Google Drive =================
+   Every album, song, cover and note is copied into the app's own hidden
+   folder in the user's Google Drive ("appDataFolder": only this app can see
+   it, and it doesn't show up in the Drive file list). Each device keeps its
+   own full copy and checks the folder now and then:
+   - manifest.json holds every album, song and note record (no audio).
+   - a-<song id>-<version> holds a song's audio, c-<album id>-<version> a cover.
+   Every saved record carries _m (when it was last changed on any device);
+   the newest copy wins. Deleting something leaves a dated marker ("dead"),
+   so the delete reaches the other device instead of the song coming back.
+   Sign-in: on the PC, Google's normal sign-in page (PKCE + the user's own
+   OAuth client). The phone is linked by pasting a code copied on the PC,
+   because Google sign-in inside an iPhone home-screen app is unreliable. */
+const SYNCED = ['albums', 'tracks', 'notes'];
+const fileVer = t => `${t.size || 0}-${t.versions || 1}`;
+const coverVer = b => (b ? `${b.size}-${String(b.type || 'img').replace(/\W/g, '')}` : '');
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const randKey = n => b64url(crypto.getRandomValues(new Uint8Array(n)));
+// JSON with sorted keys, to tell whether two manifests really differ
+const stableJSON = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x));
+const formBody = o => Object.entries(o).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
+
+// Google's addresses. dv.sync.ep can point them at a local fake for testing.
+const EP = Object.assign({
+  auth: 'https://accounts.google.com/o/oauth2/v2/auth',
+  token: 'https://oauth2.googleapis.com/token',
+  drive: 'https://www.googleapis.com/drive/v3',
+  upload: 'https://www.googleapis.com/upload/drive/v3',
+}, JSON.parse(lsGet('dv.sync.ep', 'null')) || {});
+
+class AuthError extends Error {}
+
+const GAuth = {
+  at: null, exp: 0,
+  cfg() { try { return JSON.parse(lsGet('dv.sync', 'null')) || {}; } catch { return {}; } },
+  save(c) { lsSet('dv.sync', JSON.stringify(c)); },
+  redirect() { return location.origin + location.pathname.replace(/index\.html$/, ''); },
+  // send the browser to Google's sign-in page; it comes back with ?code=
+  async start(cid, sec) {
+    this.save({ ...this.cfg(), cid, sec });
+    const v = randKey(48), state = randKey(12);
+    const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)));
+    lsSet('dv.sync.pkce', JSON.stringify({ v, state }));
+    location.href = EP.auth + '?' + formBody({
+      client_id: cid, redirect_uri: this.redirect(), response_type: 'code',
+      scope: 'https://www.googleapis.com/auth/drive.appdata', access_type: 'offline', prompt: 'consent',
+      code_challenge: challenge, code_challenge_method: 'S256', state,
+    });
+  },
+  // back from Google: swap the code for a long-lived key (refresh token)
+  async finish() {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('code') && !q.has('error')) return;
+    history.replaceState(null, '', location.pathname + location.hash);
+    if (q.has('error')) { toast('Google sign-in was cancelled'); return; }
+    let p = null;
+    try { p = JSON.parse(lsGet('dv.sync.pkce', 'null')); } catch { /* ignore */ }
+    localStorage.removeItem('dv.sync.pkce');
+    const c = this.cfg();
+    if (!p || p.state !== q.get('state') || !c.cid) { toast("Couldn't finish the Google sign-in. Tap Connect again.", 6000); return; }
+    try {
+      const r = await fetch(EP.token, {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: formBody({ code: q.get('code'), client_id: c.cid, client_secret: c.sec, code_verifier: p.v, grant_type: 'authorization_code', redirect_uri: this.redirect() }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j.refresh_token) throw new Error(j.error_description || j.error || 'no refresh token');
+      this.save({ ...c, rt: j.refresh_token, expired: false });
+      this.at = j.access_token; this.exp = Date.now() + ((j.expires_in || 3600) - 60) * 1000;
+      toast('Google Drive connected. Syncing…', 4000);
+    } catch (e) {
+      console.error(e);
+      toast(`Google sign-in failed: ${e.message}`, 7000);
+    }
+  },
+  async token() {
+    if (this.at && Date.now() < this.exp) return this.at;
+    const c = this.cfg();
+    if (!c.rt) throw new AuthError('not connected');
+    const r = await fetch(EP.token, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: formBody({ client_id: c.cid, client_secret: c.sec, refresh_token: c.rt, grant_type: 'refresh_token' }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      if (j.error === 'invalid_grant' || j.error === 'invalid_client' || j.error === 'unauthorized_client') {
+        this.save({ ...c, expired: true });
+        throw new AuthError(j.error);
+      }
+      throw new Error('token ' + r.status);
+    }
+    this.at = j.access_token; this.exp = Date.now() + ((j.expires_in || 3600) - 60) * 1000;
+    return this.at;
+  },
+  // the phone gets everything it needs from one pasted code
+  linkCode() { const c = this.cfg(); return 'DV1.' + b64url(new TextEncoder().encode(JSON.stringify({ cid: c.cid, sec: c.sec, rt: c.rt }))); },
+  useCode(code) {
+    const m = String(code || '').trim().match(/^DV1\.([\w-]+)$/);
+    if (!m) return false;
+    try {
+      const s = m[1].replace(/-/g, '+').replace(/_/g, '/');
+      const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s + '==='.slice((s.length + 3) % 4)), ch => ch.charCodeAt(0))));
+      if (!j.cid || !j.rt) return false;
+      this.save({ cid: j.cid, sec: j.sec || '', rt: j.rt, expired: false });
+      this.at = null;
+      return true;
+    } catch { return false; }
+  },
+};
+
+const Drive = {
+  async req(url, opt = {}, again = true) {
+    const tok = await GAuth.token();
+    const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + tok } });
+    if (r.status === 401 && again) { GAuth.at = null; return this.req(url, opt, false); }
+    if (!r.ok) throw new Error(`Drive ${r.status}`);
+    return r;
+  },
+  async list() {
+    const m = new Map();
+    let pt = '';
+    do {
+      const r = await this.req(`${EP.drive}/files?spaces=appDataFolder&pageSize=1000&fields=nextPageToken,files(id,name,size)${pt ? '&pageToken=' + encodeURIComponent(pt) : ''}`);
+      const j = await r.json();
+      (j.files || []).forEach(f => m.set(f.name, f));
+      pt = j.nextPageToken || '';
+    } while (pt);
+    return m;
+  },
+  async get(id) { return (await this.req(`${EP.drive}/files/${id}?alt=media`)).blob(); },
+  del(id) { return this.req(`${EP.drive}/files/${id}`, { method: 'DELETE' }).catch(() => {}); },
+  // resumable upload in 8 MB pieces (big WAVs on a phone connection), new file or overwrite
+  async put(name, blob, id, onProg) {
+    const type = blob.type || 'application/octet-stream';
+    const init = await this.req(`${EP.upload}/files${id ? '/' + id : ''}?uploadType=resumable`, {
+      method: id ? 'PATCH' : 'POST',
+      headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': type, 'x-upload-content-length': String(blob.size) },
+      body: JSON.stringify(id ? {} : { name, parents: ['appDataFolder'] }),
+    });
+    const loc = init.headers.get('location');
+    if (!loc) throw new Error('Drive did not give an upload address');
+    const CH = 8 * 1024 * 1024, n = blob.size;
+    let off = 0;
+    for (;;) {
+      const end = Math.min(n, off + CH);
+      const r = await fetch(loc, { method: 'PUT', headers: { 'content-range': n ? `bytes ${off}-${end - 1}/${n}` : 'bytes */0' }, body: blob.slice(off, end) });
+      if (r.ok) { if (onProg) onProg(1); return r.json(); }
+      if (r.status !== 308) throw new Error(`upload ${r.status}`);
+      off = end;
+      if (onProg) onProg(off / n);
+    }
+  },
+};
+
+const Sync = {
+  busy: false, again: false, timer: 0, last: 0, state: '', detail: '',
+  on() { const c = GAuth.cfg(); return !!(c.rt && !c.expired); },
+  setup() { const c = GAuth.cfg(); return c.rt ? (c.expired ? 'expired' : 'on') : 'off'; },
+  map(k) { try { return JSON.parse(lsGet(k, '{}')) || {}; } catch { return {}; } },
+  // called by DB.write after every normal (not sync) save
+  wrote(puts, blobs, dels) {
+    if (dels.length) {
+      const dead = this.map('dv.sync.dead'), now = Date.now();
+      dels.forEach(([s, id]) => { if (SYNCED.includes(s)) dead[s + ':' + id] = now; });
+      lsSet('dv.sync.dead', JSON.stringify(dead));
+    }
+    if (blobs.length || dels.some(d => d[0] === 'blobs')) {
+      const have = this.map('dv.sync.have');
+      blobs.forEach(id => { const t = puts.get('tracks:' + id); if (t) have[id] = fileVer(t); else delete have[id]; });
+      dels.forEach(([s, id]) => { if (s === 'blobs') delete have[id]; });
+      lsSet('dv.sync.have', JSON.stringify(have));
+    }
+    if (puts.size || dels.length) this.soon(5000);
+  },
+  soon(ms) { if (!this.on()) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.run(), ms); },
+  init() {
+    addEventListener('online', () => this.soon(1000));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - this.last > 20000) this.soon(800); });
+    setInterval(() => { if (document.visibilityState === 'visible' && !this.busy) this.soon(0); }, 90 * 1000);
+    this.soon(1500);
+  },
+  status(state, detail = '') {
+    this.state = state; this.detail = detail;
+    const el = $('#syncStatus');
+    if (el) el.textContent = this.statusText();
+  },
+  statusText() {
+    if (this.setup() === 'off') return '';
+    if (this.setup() === 'expired') return 'Google sign-in ran out. Connect again to keep syncing.';
+    if (this.state === 'busy') return this.detail || 'Syncing…';
+    if (this.state === 'offline') return 'Offline. It will sync when you are back online.';
+    if (this.state === 'error') return `Last sync failed (${this.detail}). It will try again.`;
+    return this.last ? `Up to date · checked ${fmtWhen(this.last)}` : 'Connected. Waiting to sync…';
+  },
+
+  async run() {
+    if (!this.on()) return;
+    if (this.busy) { this.again = true; return; }
+    if (!navigator.onLine) { this.status('offline'); return; }
+    this.busy = true; this.again = false;
+    this.status('busy', 'Checking Google Drive…');
+    try {
+      await this.once();
+      this.last = Date.now();
+      this.status('ok');
+    } catch (e) {
+      console.error(e);
+      if (e instanceof AuthError) { this.status('expired'); toast('Google sign-in ran out. Open Demos and tap Connect again.', 7000); render(); }
+      else this.status(navigator.onLine ? 'error' : 'offline', e.message);
+    }
+    this.busy = false;
+    if (this.again) this.soon(1000);
+  },
+
+  async once() {
+    Notes.flush();
+    const [la, lt, ln, keys] = await Promise.all([DB.all('albums'), DB.all('tracks'), DB.all('notes'), DB.keys('blobs')]);
+    const keySet = new Set(keys);
+    const have = this.map('dv.sync.have');
+    for (const t of lt) if (keySet.has(t.id) && have[t.id] == null) have[t.id] = fileVer(t); // songs from before sync existed
+    for (const id of Object.keys(have)) if (!keySet.has(id)) delete have[id];
+    const localCover = new Map(la.map(a => [a.id, a.cover || null]));
+    const L = {
+      albums: Object.fromEntries(la.map(a => { const r = { ...a, cv: coverVer(a.cover) }; delete r.cover; return [a.id, r]; })),
+      tracks: Object.fromEntries(lt.map(t => [t.id, { ...t, fv: have[t.id] || fileVer(t) }])),
+      notes: Object.fromEntries(ln.map(n => [n.id, n])),
+    };
+
+    const files = await Drive.list();
+    const mf = files.get('manifest.json');
+    const R = mf ? JSON.parse(await (await Drive.get(mf.id)).text()) : {};
+    for (const s of SYNCED) R[s] = R[s] || {};
+
+    // deletions from both sides; forget markers older than 120 days
+    const dead = { ...(R.dead || {}) }, old = Date.now() - 120 * 864e5;
+    for (const [k, v] of Object.entries(this.map('dv.sync.dead'))) if (!(dead[k] >= v)) dead[k] = v;
+    for (const k of Object.keys(dead)) if (dead[k] < old) delete dead[k];
+
+    // newest copy of every record wins (a tie keeps this device's copy)
+    const M = { albums: {}, tracks: {}, notes: {} }, fromR = { albums: [], tracks: [], notes: [] }, kill = { albums: [], tracks: [], notes: [] };
+    for (const s of SYNCED) {
+      for (const id of new Set([...Object.keys(L[s]), ...Object.keys(R[s])])) {
+        const l = L[s][id], r = R[s][id], d = dead[s + ':' + id] || 0;
+        const lm = l ? l._m || 0 : -1, rm = r ? r._m || 0 : -1;
+        if (d && d >= Math.max(lm, rm)) { if (l) kill[s].push(id); continue; }
+        if (l && lm >= rm) M[s][id] = l;
+        else { M[s][id] = r; fromR[s].push(id); }
+      }
+    }
+    // keep albums and their song lists consistent (two devices adding songs at once)
+    for (const [id, t] of Object.entries(M.tracks)) {
+      if (!M.albums[t.albumId]) { delete M.tracks[id]; if (L.tracks[id] && !kill.tracks.includes(id)) kill.tracks.push(id); fromR.tracks = fromR.tracks.filter(x => x !== id); }
+    }
+    for (const [id, a] of Object.entries(M.albums)) {
+      const ids = (a.trackIds || []).filter(x => M.tracks[x]);
+      const extra = Object.values(M.tracks).filter(t => t.albumId === id && !ids.includes(t.id)).sort((x, y) => (x.added || 0) - (y.added || 0)).map(t => t.id);
+      if (extra.length || ids.length !== (a.trackIds || []).length) {
+        M.albums[id] = { ...a, trackIds: [...ids, ...extra], _m: Date.now() };
+        if (!fromR.albums.includes(id)) fromR.albums.push(id); // write the fixed list here too
+      }
+    }
+
+    // 1. send up what only this device has
+    const want = new Set(['manifest.json']);
+    const up = [];
+    for (const t of Object.values(M.tracks)) {
+      const name = `a-${t.id}-${t.fv}`;
+      want.add(name);
+      if (!files.has(name) && have[t.id] === t.fv) up.push({ name, get: () => DB.get('blobs', t.id), label: t.name });
+    }
+    for (const a of Object.values(M.albums)) {
+      if (!a.cv) continue;
+      const name = `c-${a.id}-${a.cv}`;
+      want.add(name);
+      const lc = localCover.get(a.id);
+      if (!files.has(name) && lc && coverVer(lc) === a.cv) up.push({ name, get: async () => lc, label: 'cover' });
+    }
+    let i = 0;
+    for (const u of up) {
+      i++;
+      const blob = await u.get();
+      if (!blob) continue;
+      const songs = up.filter(x => x.label !== 'cover').length;
+      await Drive.put(u.name, blob, null, f => this.status('busy', u.label === 'cover' ? 'Uploading covers…' : `Uploading ${i} of ${songs} songs · ${Math.round(f * 100)}%`));
+    }
+    const next = { v: 1, at: 0, albums: M.albums, tracks: M.tracks, notes: M.notes, dead };
+    if (!mf || stableJSON({ ...R, at: 0 }) !== stableJSON(next)) {
+      await Drive.put('manifest.json', new Blob([JSON.stringify({ ...next, at: Date.now() })], { type: 'application/json' }), mf && mf.id);
+    }
+    lsSet('dv.sync.dead', JSON.stringify(dead));
+
+    // 2. bring down what the other device changed
+    const openNote = view.name === 'notes' ? view.id : null;
+    const playing = Engine.displayId();
+    const wroteAlbums = [], wroteTracks = [], wroteNotes = [];
+    for (const id of fromR.albums) {
+      const a = { ...M.albums[id] }, cv = a.cv;
+      delete a.cv;
+      let cover = localCover.get(id) || null;
+      if (coverVer(cover) !== cv) {
+        const f = cv && files.get(`c-${id}-${cv}`);
+        if (f) cover = await Drive.get(f.id); else if (!cv) cover = null;
+      }
+      a.cover = cover;
+      wroteAlbums.push(a);
+    }
+    for (const id of fromR.tracks) { const t = { ...M.tracks[id] }; delete t.fv; wroteTracks.push(t); }
+    for (const id of fromR.notes) if (id !== openNote) wroteNotes.push(M.notes[id]);
+    if (wroteAlbums.length || wroteTracks.length || wroteNotes.length || SYNCED.some(s => kill[s].length)) {
+      await DB.write(['albums', 'tracks', 'notes', 'blobs'], o => {
+        wroteAlbums.forEach(a => o('albums').put(a));
+        wroteTracks.forEach(t => o('tracks').put(t));
+        wroteNotes.forEach(n => o('notes').put(n));
+        kill.albums.forEach(id => o('albums').delete(id));
+        kill.tracks.forEach(id => { o('tracks').delete(id); o('blobs').delete(id); delete have[id]; });
+        kill.notes.forEach(id => { if (id !== openNote) o('notes').delete(id); });
+      }, true);
+    }
+    lsSet('dv.sync.have', JSON.stringify(have));
+    const changed = wroteAlbums.length + wroteTracks.length + wroteNotes.length + SYNCED.reduce((n, s) => n + kill[s].length, 0);
+    if (changed) this.show(wroteAlbums, wroteTracks, wroteNotes, kill, openNote);
+    const down = Object.values(M.tracks).filter(t => have[t.id] !== t.fv && files.has(`a-${t.id}-${t.fv}`) && t.id !== playing);
+    let got = 0;
+    for (const t of down) {
+      this.status('busy', `Downloading ${got + 1} of ${down.length} songs · ${t.name}`);
+      const blob = await Drive.get(files.get(`a-${t.id}-${t.fv}`).id);
+      const typed = blob.type ? blob : new Blob([blob], { type: t.type || 'audio/mpeg' });
+      await DB.write(['blobs'], o => o('blobs').put(typed, t.id), true);
+      have[t.id] = t.fv;
+      lsSet('dv.sync.have', JSON.stringify(have));
+      Engine.cache.delete(t.id);
+      got++;
+    }
+
+    // 3. tidy the Drive folder: old song versions, deleted songs, old covers
+    for (const [name, f] of files) if (!want.has(name) && /^[ac]-/.test(name)) await Drive.del(f.id);
+
+    if (got) { refreshStorage(); if (view.name === 'album' && !$$('dialog').some(d => d.open)) renderAlbum(); }
+    if (got || wroteTracks.length) toast(`Synced from your other device${got ? ` · ${got} song${got === 1 ? '' : 's'} downloaded` : ''}`, 3500);
+  },
+
+  // put changes from the other device on screen
+  show(wroteAlbums, wroteTracks, wroteNotes, kill, openNote) {
+    const mem = (store, rec) => {
+      const m = S[store], cur = m.get(rec.id);
+      if (cur) { for (const k of Object.keys(cur)) if (!(k in rec)) delete cur[k]; Object.assign(cur, rec); } else m.set(rec.id, rec);
+    };
+    wroteAlbums.forEach(a => mem('albums', a));
+    wroteTracks.forEach(t => mem('tracks', t));
+    wroteNotes.forEach(n => mem('notes', n));
+    kill.tracks.forEach(id => { if (S.tracks.has(id)) { S.tracks.delete(id); Engine.onTrackRemoved(id); } });
+    kill.albums.forEach(id => { if (Engine.albumId === id) { Engine.stop(); Engine.cueId = null; Engine.albumId = null; } S.albums.delete(id); });
+    kill.notes.forEach(id => { if (id !== openNote) S.notes.delete(id); });
+    Media.dirty = true;
+    Engine.refreshNext && Engine.refreshNext();
+    if (!$$('dialog').some(d => d.open)) {
+      if (view.name === 'notes' && view.id && S.notes.has(view.id)) Notes.renderList();
+      else route();
+    }
+    UI.sync();
+    refreshStorage();
+  },
+
+  /* ---------- the panel on the Demos page ---------- */
+  panelHTML() {
+    const st = this.setup();
+    if (st === 'off') return `
+      <p class="hint">Keep every song, cover and note the same on your phone and PC, automatically. It uses free space in your own Google Drive, in a hidden folder only this app can see.</p>
+      <div class="move-btns">
+        <button class="btn ghost" data-act="sync-setup">${I.upload} Set up on this PC</button>
+        <button class="btn ghost" data-act="sync-link">Link with a code</button>
+      </div>`;
+    return `
+      <p class="hint" id="syncStatus">${esc(this.statusText())}</p>
+      <div class="move-btns">
+        ${st === 'expired' ? `<button class="btn ghost" data-act="sync-setup">Connect again</button><button class="btn ghost" data-act="sync-link">Link with a code</button>`
+          : `<button class="btn ghost" data-act="sync-now">Sync now</button><button class="btn ghost" data-act="sync-copy">Copy link code</button>`}
+        <button class="btn ghost danger" data-act="sync-off">Disconnect</button>
+      </div>`;
+  },
+  openSetup(mode) {
+    const c = GAuth.cfg();
+    $('#syncDlg').dataset.mode = mode;
+    $('#sdCid').value = c.cid || '';
+    $('#sdSec').value = c.sec || '';
+    $('#sdCode').value = '';
+    $('#sdRedirect').textContent = GAuth.redirect();
+    $('#sdOrigin').textContent = location.origin;
+    $('#syncDlg').showModal();
+  },
+  async connect() {
+    const cid = $('#sdCid').value.trim(), sec = $('#sdSec').value.trim();
+    if (!/\.apps\.googleusercontent\.com$/.test(cid) && !lsGet('dv.sync.ep', '')) { toast('That Client ID should end in .apps.googleusercontent.com', 5000); return; }
+    if (!sec) { toast('Paste the Client secret too', 4000); return; }
+    await GAuth.start(cid, sec);
+  },
+  link() {
+    if (!GAuth.useCode($('#sdCode').value)) { toast("That code didn't work. Copy it again on the PC (Demos → Copy link code).", 6000); return; }
+    $('#syncDlg').close();
+    toast('Linked. Syncing…', 3000);
+    render();
+    this.soon(300);
+  },
+  async copyCode() {
+    const code = GAuth.linkCode();
+    try { await navigator.clipboard.writeText(code); toast('Link code copied. Send it to your phone, then open Demos there and tap Link with a code. Treat it like a password and delete the message after.', 9000); }
+    catch { prompt('Copy this code and paste it on your phone:', code); }
+  },
+  off() {
+    if (!confirm('Stop syncing on this device? Everything stays on this device and in your Google Drive.')) return;
+    localStorage.removeItem('dv.sync');
+    GAuth.at = null;
+    render();
+  },
+};
+
 /* ================= start ================= */
 async function boot() {
   try {
@@ -2565,6 +3013,7 @@ async function boot() {
   }
   route();
   setInterval(() => { Engine.tick(); UI.frame(); }, 100);
+  GAuth.finish().then(() => { if (view.name === 'home') render(); Sync.init(); });
   for (const t of S.tracks.values()) if (!t.duration) Measure.add(t.id);
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     // Updates: the browser always asks for a fresh sw.js, and checks again

@@ -1197,3 +1197,12 @@ body.is-playing .rng-seek .rng-drip { animation: vdrip 3.4s 1s ease-in infinite;
 .facts .fk { display: none; }
 @media (max-width: 760px) { .facts .fk { display: inline; color: var(--red3); } }
 @media (min-width: 761px) { .facts .fk + span::before { content: none; } }
+
+/* ================= phone + PC sync ================= */
+#syncDlg[data-mode=setup] .sd-link, #syncDlg[data-mode=link] .sd-setup { display: none; }
+.sd-setup, .sd-link { display: grid; gap: 14px; }
+.sd-steps { margin: 0; padding-left: 20px; display: grid; gap: 7px; font-size: 13.5px; color: #c9b5af; line-height: 1.45; }
+.sd-steps b { color: #f1e7e5; }
+.sd-steps a { color: var(--red3); }
+.sd-steps code { font: 12px var(--mono); color: #fff; background: #1a0709; padding: 1px 5px; word-break: break-all; }
+.move.sync #syncStatus { color: #c9b5af; }
